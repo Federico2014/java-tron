@@ -35,7 +35,7 @@ import org.tron.protos.Protocol.Permission.PermissionType;
 
 /**
  * Demo witness node with PQ block production. Scheme is selected via
- * {@code -Dpqc.scheme} (FN_DSA_512 or ML_DSA_44, default FN_DSA_512) and must
+ * {@code -Dpqc.scheme} (any registered scheme, default FN_DSA_512) and must
  * match what {@link PQClient} / {@link PQFullNode} use.
  *
  * Starts an in-process TRON node configured with a PQC witness keypair and
@@ -197,6 +197,8 @@ public class PQWitnessNode {
     for (PQScheme scheme : PQSchemeRegistry.registeredSchemes()) {
       if (scheme == PQScheme.ML_DSA_44) {
         db.getDynamicPropertiesStore().saveAllowMlDsa44(1L);
+      } else if (scheme == PQScheme.SLH_DSA_SHA2_128S) {
+        db.getDynamicPropertiesStore().saveAllowSlhDsaSha2128s(1L);
       } else if (scheme == PQScheme.FN_DSA_512) {
         db.getDynamicPropertiesStore().saveAllowFnDsa512(1L);
       }

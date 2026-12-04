@@ -18,6 +18,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongConsumer;
 import javax.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
 import org.bouncycastle.util.encoders.Hex;
@@ -33,7 +34,8 @@ import org.tron.common.crypto.ECKey.ECDSASignature;
 import org.tron.common.crypto.SignInterface;
 import org.tron.common.crypto.SignUtils;
 import org.tron.common.crypto.pqc.FNDSA512;
-import org.tron.common.crypto.pqc.PQSchemeRegistry;
+import org.tron.common.crypto.pqc.PQSignature;
+import org.tron.common.crypto.pqc.SLHDSA;
 import org.tron.common.parameter.CommonParameter;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ReflectUtils;
@@ -60,7 +62,6 @@ import org.tron.p2p.discover.Node;
 import org.tron.p2p.utils.NetUtil;
 import org.tron.protos.Protocol;
 import org.tron.protos.Protocol.PQAuthSig;
-import org.tron.protos.Protocol.PQScheme;
 
 @Slf4j(topic = "net")
 public class RelayServiceTest extends BaseTest {
@@ -483,9 +484,21 @@ public class RelayServiceTest extends BaseTest {
 
   @Test
   public void testPqHelloMessage() throws Exception {
-    FNDSA512 pqKeypair = new FNDSA512();
-    byte[] pqAddress = PQSchemeRegistry.computeAddress(
-        PQScheme.FN_DSA_512, pqKeypair.getPublicKey());
+    checkPqHello(new FNDSA512(), new FNDSA512(),
+        chainBaseManager.getDynamicPropertiesStore().getAllowFnDsa512(),
+        chainBaseManager.getDynamicPropertiesStore()::saveAllowFnDsa512);
+  }
+
+  @Test
+  public void testSlhDsaHelloMessage() throws Exception {
+    checkPqHello(new SLHDSA(), new SLHDSA(),
+        chainBaseManager.getDynamicPropertiesStore().getAllowSlhDsaSha2128s(),
+        chainBaseManager.getDynamicPropertiesStore()::saveAllowSlhDsaSha2128s);
+  }
+
+  private void checkPqHello(PQSignature pqKeypair, PQSignature strayKeypair,
+      long previousAllow, LongConsumer setAllow) throws Exception {
+    byte[] pqAddress = pqKeypair.getAddress();
     ByteString pqAddressBs = ByteString.copyFrom(pqAddress);
 
     // Snapshot prior active-witness list (if any) so other tests are not perturbed.
@@ -503,9 +516,7 @@ public class RelayServiceTest extends BaseTest {
     }
     chainBaseManager.getWitnessScheduleStore().saveActiveWitnesses(active);
 
-    // Activate FN-DSA-512 on chain so verifyPqAuthSig accepts the scheme.
-    long previousAllowFnDsa = chainBaseManager.getDynamicPropertiesStore().getAllowFnDsa512();
-    chainBaseManager.getDynamicPropertiesStore().saveAllowFnDsa512(1L);
+    setAllow.accept(1L);
 
     Args.getInstance().fastForward = true;
 
@@ -515,9 +526,9 @@ public class RelayServiceTest extends BaseTest {
     HelloMessage helloMessage = new HelloMessage(node, System.currentTimeMillis(),
         ChainBaseManager.getChainBaseManager());
     byte[] digest = Sha256Hash.of(ByteArray.fromLong(helloMessage.getTimestamp())).getBytes();
-    byte[] pqSig = FNDSA512.sign(pqKeypair.getPrivateKey(), digest);
+    byte[] pqSig = pqKeypair.sign(digest);
     PQAuthSig pqAuthSig = PQAuthSig.newBuilder()
-        .setScheme(PQScheme.FN_DSA_512)
+        .setScheme(pqKeypair.getScheme())
         .setPublicKey(ByteString.copyFrom(pqKeypair.getPublicKey()))
         .setSignature(ByteString.copyFrom(pqSig))
         .build();
@@ -544,6 +555,7 @@ public class RelayServiceTest extends BaseTest {
     managerField.set(service, dbManager);
 
     try {
+      Assert.assertTrue(base.getSerializedSize() <= HelloMessage.MAX_HELLO_MESSAGE_SIZE);
       // Happy path: valid PQ-only signature.
       Assert.assertTrue(service.checkHelloMessage(helloMessage, channel));
 
@@ -565,13 +577,12 @@ public class RelayServiceTest extends BaseTest {
       Assert.assertFalse(service.checkHelloMessage(helloMessage, channel));
 
       // Derived PQ address does not match the claimed witness address → reject.
-      FNDSA512 strayKeypair = new FNDSA512();
       byte[] strayDigest = Sha256Hash.of(
           ByteArray.fromLong(helloMessage.getTimestamp())).getBytes();
-      byte[] straySig = FNDSA512.sign(strayKeypair.getPrivateKey(), strayDigest);
+      byte[] straySig = strayKeypair.sign(strayDigest);
       helloMessage.setHelloMessage(base.toBuilder()
           .setPqAuthSig(PQAuthSig.newBuilder()
-              .setScheme(PQScheme.FN_DSA_512)
+              .setScheme(pqKeypair.getScheme())
               .setPublicKey(ByteString.copyFrom(strayKeypair.getPublicKey()))
               .setSignature(ByteString.copyFrom(straySig)))
           .build());
@@ -579,10 +590,10 @@ public class RelayServiceTest extends BaseTest {
 
       // Scheme not activated on chain → reject.
       helloMessage.setHelloMessage(base);
-      chainBaseManager.getDynamicPropertiesStore().saveAllowFnDsa512(0L);
+      setAllow.accept(0L);
       Assert.assertFalse(service.checkHelloMessage(helloMessage, channel));
     } finally {
-      chainBaseManager.getDynamicPropertiesStore().saveAllowFnDsa512(previousAllowFnDsa);
+      setAllow.accept(previousAllow);
       if (previousActive != null) {
         chainBaseManager.getWitnessScheduleStore().saveActiveWitnesses(previousActive);
       }

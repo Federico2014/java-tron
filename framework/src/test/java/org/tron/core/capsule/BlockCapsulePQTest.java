@@ -13,6 +13,7 @@ import org.tron.common.crypto.ECKey;
 import org.tron.common.crypto.pqc.FNDSA512;
 import org.tron.common.crypto.pqc.MLDSA44;
 import org.tron.common.crypto.pqc.PQSchemeRegistry;
+import org.tron.common.crypto.pqc.SLHDSA;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.ValidateSignatureException;
@@ -56,6 +57,7 @@ public class BlockCapsulePQTest extends BaseTest {
   public void resetPqFlags() {
     dbManager.getDynamicPropertiesStore().saveAllowFnDsa512(0L);
     dbManager.getDynamicPropertiesStore().saveAllowMlDsa44(0L);
+    dbManager.getDynamicPropertiesStore().saveAllowSlhDsaSha2128s(0L);
     dbManager.getDynamicPropertiesStore().saveAllowStrictEcdsaValidation(0L);
   }
 
@@ -304,6 +306,27 @@ public class BlockCapsulePQTest extends BaseTest {
     dbManager.getDynamicPropertiesStore().saveAllowStrictEcdsaValidation(1L);
     Assert.assertTrue(block.validateSignature(
         dbManager.getDynamicPropertiesStore(), dbManager.getAccountStore()));
+  }
+
+  @Test
+  public void slhWitnessBlockRequiresItsOwnProposal() throws Exception {
+    SLHDSA key = new SLHDSA();
+    dbManager.getDynamicPropertiesStore().saveAllowMultiSign(1L);
+    dbManager.getDynamicPropertiesStore().saveAllowMlDsa44(1L);
+    dbManager.getAccountStore().put(witnessAddress, buildWitnessAccount(key.getAddress()));
+    BlockCapsule block = buildUnsignedBlock(new byte[32]);
+    block.setPqAuthSig(PQAuthSig.newBuilder().setScheme(key.getScheme())
+        .setPublicKey(ByteString.copyFrom(key.getPublicKey()))
+        .setSignature(ByteString.copyFrom(key.sign(block.getRawHashBytes()))).build());
+    Assert.assertThrows(ValidateSignatureException.class, () -> block.validateSignature(
+        dbManager.getDynamicPropertiesStore(), dbManager.getAccountStore()));
+    dbManager.getDynamicPropertiesStore().saveAllowSlhDsaSha2128s(1L);
+    Assert.assertTrue(block.validateSignature(
+        dbManager.getDynamicPropertiesStore(), dbManager.getAccountStore()));
+    Assert.assertEquals(PQSchemeRegistry.computePQAuthSigWireSize(key.getScheme()),
+        block.getInstance().getBlockHeader().getSerializedSize()
+            - block.getInstance().getBlockHeader().toBuilder().clearPqAuthSig()
+                .build().getSerializedSize());
   }
 
   @Test

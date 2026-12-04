@@ -618,13 +618,27 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     }
   }
 
+  private boolean canUseVerifiedSignature(DynamicPropertiesStore store)
+      throws ValidateSignatureException {
+    if (!isVerified) {
+      return false;
+    }
+    // A cached success can outlive a proposal deactivation or a chain rollback.
+    for (PQAuthSig signature : transaction.getPqAuthSigList()) {
+      if (signature.getScheme() == PQScheme.SLH_DSA_SHA2_128S && !store.allowSlhDsaSha2128s()) {
+        throw new ValidateSignatureException("pq_auth_sig scheme SLH_DSA_SHA2_128S is not allowed");
+      }
+    }
+    return true;
+  }
+
   /**
    * validate signature
    */
   public boolean validatePubSignature(AccountStore accountStore,
       DynamicPropertiesStore dynamicPropertiesStore)
       throws ValidateSignatureException {
-    if (!isVerified) {
+    if (!canUseVerifiedSignature(dynamicPropertiesStore)) {
 
       if (this.transaction.getPqAuthSigCount() > 0 &&
           !dynamicPropertiesStore.isAnyPqSchemeAllowed()) {
@@ -754,7 +768,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
    */
   public synchronized boolean validateSignature(AccountStore accountStore,
       DynamicPropertiesStore dynamicPropertiesStore) throws ValidateSignatureException {
-    if (!isVerified) {
+    if (!canUseVerifiedSignature(dynamicPropertiesStore)) {
       //Do not support multi contracts in one transaction
       Transaction.Contract contract = this.getInstance().getRawData().getContract(0);
       if (contract.getType() != ContractType.ShieldedTransferContract) {

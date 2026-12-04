@@ -18,7 +18,7 @@ import org.tron.protos.Protocol.PQScheme;
  * <p><b>Address binding (V2).</b> A PQ-derived TRON address is {@code 0x41 ‖ deriveHash(scheme,
  * public_key)[12..32]}, matching the ECDSA flow's {@code 0x41 ‖ Keccak-256(public_key)[12..32]} so
  * PQ and ECDSA addresses share the same derivation shape. The hash function is scheme-specific
- * (see {@link #deriveHash}); {@code FN_DSA_512} and {@code ML_DSA_44} both use Keccak-256.
+ * (see {@link #deriveHash}); all currently registered schemes use Keccak-256.
  *
  * <p><b>Wire format.</b> The proto3 default {@code UNKNOWN_PQ_SCHEME = 0} is reserved for the
  * {@code UNKNOWN_} API-evolution slot and is NOT interpreted as any registered scheme — producers
@@ -166,6 +166,42 @@ public final class PQSchemeRegistry {
           @Override
           public byte[] derivePublicKey(byte[] privateKey) {
             return MLDSA44.derivePublicKey(privateKey);
+          }
+        }));
+
+    m.put(PQScheme.SLH_DSA_SHA2_128S, new SchemeInfo(
+        SLHDSA.PRIVATE_KEY_LENGTH,
+        SLHDSA.PUBLIC_KEY_LENGTH,
+        SLHDSA.SIGNATURE_LENGTH,
+        SLHDSA.SIGNATURE_LENGTH, // fixed-length scheme
+        SLHDSA.SEED_LENGTH,
+        true, // FIPS 205 key generation uses three independent 16-byte seeds.
+        true, // The expanded key contains the keygen seeds and the public root.
+        KECCAK_256,
+        new SignatureOps() {
+          @Override
+          public byte[] sign(byte[] privateKey, byte[] message) {
+            return SLHDSA.sign(privateKey, message);
+          }
+
+          @Override
+          public boolean verify(byte[] publicKey, byte[] message, byte[] signature) {
+            return SLHDSA.verify(publicKey, message, signature);
+          }
+
+          @Override
+          public PQSignature fromSeed(byte[] seed) {
+            return new SLHDSA(seed);
+          }
+
+          @Override
+          public PQSignature fromKeypair(byte[] privateKey, byte[] publicKey) {
+            return new SLHDSA(privateKey, publicKey);
+          }
+
+          @Override
+          public byte[] derivePublicKey(byte[] privateKey) {
+            return SLHDSA.derivePublicKey(privateKey);
           }
         }));
 

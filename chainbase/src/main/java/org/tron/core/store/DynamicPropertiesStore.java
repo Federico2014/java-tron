@@ -269,6 +269,9 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
 
   private static final byte[] ALLOW_ML_DSA_44 = "ALLOW_ML_DSA_44".getBytes();
 
+  private static final byte[] ALLOW_SLH_DSA_SHA2_128S =
+      "ALLOW_SLH_DSA_SHA2_128S".getBytes();
+
   private static final byte[] ALLOW_OPTIMIZE_TVM_STORAGE = "ALLOW_OPTIMIZE_TVM_STORAGE".getBytes();
   private static final byte[] ALLOW_OPTIMIZE_TVM_STORAGE_KEY =
       "ALLOW_OPTIMIZE_TVM_STORAGE_KEY".getBytes();
@@ -3161,6 +3164,21 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
     return getAllowMlDsa44() == 1L;
   }
 
+  public long getAllowSlhDsaSha2128s() {
+    return Optional.ofNullable(getUnchecked(ALLOW_SLH_DSA_SHA2_128S))
+        .map(BytesCapsule::getData)
+        .map(ByteArray::toLong)
+        .orElse(0L);
+  }
+
+  public void saveAllowSlhDsaSha2128s(long value) {
+    this.put(ALLOW_SLH_DSA_SHA2_128S, new BytesCapsule(ByteArray.fromLong(value)));
+  }
+
+  public boolean allowSlhDsaSha2128s() {
+    return getAllowSlhDsaSha2128s() == 1L;
+  }
+
   /**
    * Returns true iff at least one post-quantum signature scheme is currently
    * activated. Driven by {@link PQSchemeRegistry#registeredSchemes()} so that
@@ -3184,6 +3202,7 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
     switch (scheme) {
       case FN_DSA_512: return allowFnDsa512();
       case ML_DSA_44: return allowMlDsa44();
+      case SLH_DSA_SHA2_128S: return allowSlhDsaSha2128s();
       default:
         return false;
     }

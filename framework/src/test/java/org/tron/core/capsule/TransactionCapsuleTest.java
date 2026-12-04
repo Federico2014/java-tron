@@ -31,6 +31,7 @@ import org.tron.common.crypto.ECKey;
 import org.tron.common.crypto.pqc.FNDSA512;
 import org.tron.common.crypto.pqc.MLDSA44;
 import org.tron.common.crypto.pqc.PQSchemeRegistry;
+import org.tron.common.crypto.pqc.SLHDSA;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ByteUtil;
 import org.tron.common.utils.Sha256Hash;
@@ -344,6 +345,31 @@ public class TransactionCapsuleTest extends BaseTest {
 
   private static byte[] txId(Transaction tx) {
     return Sha256Hash.of(tx.getRawData().toByteArray()).getBytes();
+  }
+
+  @Test
+  public void slhTransferRequiresActiveProposalEvenAfterVerification() throws Exception {
+    SLHDSA key = new SLHDSA();
+    putAccountWithPQPermission(PQ_OWNER_HEX, key.getPublicKey(), key.getScheme());
+    Transaction tx = buildTransferTx(PQ_OWNER_HEX, 0);
+    TransactionCapsule signed = new TransactionCapsule(tx.toBuilder()
+        .addPqAuthSig(PQAuthSig.newBuilder().setScheme(key.getScheme())
+            .setPublicKey(ByteString.copyFrom(key.getPublicKey()))
+            .setSignature(ByteString.copyFrom(key.sign(txId(tx))))).build());
+    DynamicPropertiesStore store = dbManager.getDynamicPropertiesStore();
+    long previous = store.getAllowSlhDsaSha2128s();
+    try {
+      store.saveAllowSlhDsaSha2128s(0);
+      Assert.assertThrows(ValidateSignatureException.class,
+          () -> signed.validateSignature(dbManager.getAccountStore(), store));
+      store.saveAllowSlhDsaSha2128s(1);
+      Assert.assertTrue(signed.validateSignature(dbManager.getAccountStore(), store));
+      store.saveAllowSlhDsaSha2128s(0);
+      Assert.assertThrows(ValidateSignatureException.class,
+          () -> signed.validateSignature(dbManager.getAccountStore(), store));
+    } finally {
+      store.saveAllowSlhDsaSha2128s(previous);
+    }
   }
 
   @Test
