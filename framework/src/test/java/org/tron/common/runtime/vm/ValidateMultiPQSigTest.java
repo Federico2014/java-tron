@@ -18,6 +18,7 @@ import org.tron.common.crypto.ECKey;
 import org.tron.common.crypto.pqc.FNDSA512;
 import org.tron.common.crypto.pqc.MLDSA44;
 import org.tron.common.crypto.pqc.PQSchemeRegistry;
+import org.tron.common.crypto.pqc.PQSignature;
 import org.tron.common.crypto.pqc.SLHDSA;
 import org.tron.common.parameter.CommonParameter;
 import org.tron.common.utils.ByteArray;
@@ -187,18 +188,37 @@ public class ValidateMultiPQSigTest extends BaseTest {
         Collections.singletonList(Hex.toHexString(signature)),
         Collections.singletonList(Hex.toHexString(key.getPublicKey())));
     contract.setRepository(RepositoryImpl.createRoot(StoreFactory.getInstance()));
-    VMConfig.initAllowSlhDsaSha2128s(0);
+    VMConfig.initAllowSlhDsa(0);
     Assert.assertEquals(2400, contract.getEnergyForData(input));
     Assert.assertFalse(contract.execute(input).getLeft());
     VMConfig.initAllowFnDsa512(0);
     VMConfig.initAllowMlDsa44(0);
-    VMConfig.initAllowSlhDsaSha2128s(1);
+    VMConfig.initAllowSlhDsa(1);
     try {
       Assert.assertNotNull(PrecompiledContracts.getContractForAddress(ADDR_0X0200001A));
       Assert.assertEquals(24_000, contract.getEnergyForData(input));
       Assert.assertArrayEquals(DataWord.ONE().getData(), contract.execute(input).getRight());
     } finally {
-      VMConfig.initAllowSlhDsaSha2128s(0);
+      VMConfig.initAllowSlhDsa(0);
+    }
+  }
+
+  @Test
+  public void fastSlhIsRejectedWithMatchingPermission() {
+    PQSignature key = PQSchemeRegistry.fromSeed(PQScheme.SLH_DSA_SHA2_128F, new byte[48]);
+    ECKey owner = new ECKey();
+    setupPermission(owner, Collections.emptyList(), Collections.emptyList(),
+        1, Collections.singletonList(key.getAddress()), Collections.singletonList(1));
+    byte[] data = Sha256Hash.hash(longData);
+    byte[] signature = key.sign(computeHash(owner.getAddress(), 2, data));
+    VMConfig.initAllowSlhDsa(1);
+    try {
+      Assert.assertFalse(runContract(owner.getAddress(), 2, data, Collections.emptyList(),
+          Collections.singletonList(key.getScheme().getNumber()),
+          Collections.singletonList(Hex.toHexString(signature)),
+          Collections.singletonList(Hex.toHexString(key.getPublicKey()))).getLeft());
+    } finally {
+      VMConfig.initAllowSlhDsa(0);
     }
   }
 

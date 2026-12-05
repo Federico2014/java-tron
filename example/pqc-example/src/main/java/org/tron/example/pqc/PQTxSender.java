@@ -134,7 +134,7 @@ public class PQTxSender {
     Map<PQScheme, PQSignature> pqKeypairs = new EnumMap<>(PQScheme.class);
     Map<PQScheme, Double> pqTransferTps = new EnumMap<>(PQScheme.class);
     Map<PQScheme, Double> pqTrc20Tps = new EnumMap<>(PQScheme.class);
-    for (PQScheme scheme : PQSchemeRegistry.registeredSchemes()) {
+    for (PQScheme scheme : PQSchemeRegistry.TRANSACTION_SCHEMES) {
       byte[] userSeed = new byte[PQSchemeRegistry.getSeedLength(scheme)];
       Arrays.fill(userSeed, (byte) 0x02);
       pqKeypairs.put(scheme, PQSchemeRegistry.fromSeed(scheme, userSeed));

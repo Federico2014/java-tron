@@ -42,7 +42,8 @@ public class PqKeyNew implements Callable<Integer> {
   private CommandSpec spec;
 
   @Option(names = {"--scheme"},
-      description = "PQ signature scheme: FN_DSA_512, ML_DSA_44, SLH_DSA_SHA2_128S"
+      description = "PQ signature scheme: FN_DSA_512, ML_DSA_44,"
+          + " SLH_DSA_SHA2_128S, SLH_DSA_SHA2_128F"
           + " (default: ${DEFAULT-VALUE})",
       defaultValue = "FN_DSA_512")
   private String scheme;
@@ -60,7 +61,7 @@ public class PqKeyNew implements Callable<Integer> {
   @Option(names = {"--seed"},
       description = "Optional hex-encoded seed to derive the key from."
           + " Length must match the scheme (FN_DSA_512: 48 bytes / 96 hex chars,"
-          + " SLH_DSA_SHA2_128S: 48 bytes, ML_DSA_44: 32 bytes / 64 hex chars)."
+          + " SLH-DSA: 48 bytes, ML_DSA_44: 32 bytes / 64 hex chars)."
           + " If omitted, a random seed is generated.")
   private String seed;
 

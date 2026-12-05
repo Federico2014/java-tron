@@ -2,6 +2,7 @@ package org.tron.common.crypto.pqc;
 
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.Map;
 import java.util.Set;
 import lombok.AllArgsConstructor;
@@ -98,6 +99,13 @@ public final class PQSchemeRegistry {
     final SignatureOps ops;
   }
 
+  public static final Set<PQScheme> TRANSACTION_SCHEMES = Collections.unmodifiableSet(
+      EnumSet.of(PQScheme.FN_DSA_512, PQScheme.ML_DSA_44, PQScheme.SLH_DSA_SHA2_128S));
+  public static final Set<PQScheme> BLOCK_SCHEMES = Collections.unmodifiableSet(
+      EnumSet.of(PQScheme.FN_DSA_512, PQScheme.ML_DSA_44, PQScheme.SLH_DSA_SHA2_128F));
+  public static final Set<PQScheme> RELAY_SCHEMES = Collections.unmodifiableSet(
+      EnumSet.of(PQScheme.FN_DSA_512, PQScheme.ML_DSA_44));
+
   private static final Map<PQScheme, SchemeInfo> SCHEMES;
 
   static {
@@ -169,42 +177,11 @@ public final class PQSchemeRegistry {
           }
         }));
 
-    m.put(PQScheme.SLH_DSA_SHA2_128S, new SchemeInfo(
-        SLHDSA.PRIVATE_KEY_LENGTH,
-        SLHDSA.PUBLIC_KEY_LENGTH,
-        SLHDSA.SIGNATURE_LENGTH,
-        SLHDSA.SIGNATURE_LENGTH, // fixed-length scheme
-        SLHDSA.SEED_LENGTH,
-        true, // FIPS 205 key generation uses three independent 16-byte seeds.
-        true, // The expanded key contains the keygen seeds and the public root.
-        KECCAK_256,
-        new SignatureOps() {
-          @Override
-          public byte[] sign(byte[] privateKey, byte[] message) {
-            return SLHDSA.sign(privateKey, message);
-          }
-
-          @Override
-          public boolean verify(byte[] publicKey, byte[] message, byte[] signature) {
-            return SLHDSA.verify(publicKey, message, signature);
-          }
-
-          @Override
-          public PQSignature fromSeed(byte[] seed) {
-            return new SLHDSA(seed);
-          }
-
-          @Override
-          public PQSignature fromKeypair(byte[] privateKey, byte[] publicKey) {
-            return new SLHDSA(privateKey, publicKey);
-          }
-
-          @Override
-          public byte[] derivePublicKey(byte[] privateKey) {
-            return SLHDSA.derivePublicKey(privateKey);
-          }
-        }));
-
+    for (SLHDSA.Variant variant : SLHDSA.Variant.values()) {
+      m.put(variant.scheme, new SchemeInfo(
+          SLHDSA.PRIVATE_KEY_LENGTH, SLHDSA.PUBLIC_KEY_LENGTH, variant.signatureLength,
+          variant.signatureLength, SLHDSA.SEED_LENGTH, true, true, KECCAK_256, variant));
+    }
     SCHEMES = Collections.unmodifiableMap(m);
   }
 
@@ -230,7 +207,7 @@ public final class PQSchemeRegistry {
   }
 
   /**
-   * Returns the number of bytes that one {@code pq_auth_sig} entry (field 6 of
+   * Returns the number of bytes that one {@code pq_auth_sig} entry (field 3 of
    * {@code BlockHeader}) will add to the block's wire size for the given scheme.
    * Used by {@code generateBlock} to pre-reserve space before the transaction
    * packing loop, so the produced block never exceeds the receiver-side
@@ -238,7 +215,7 @@ public final class PQSchemeRegistry {
    *
    * <p>Wire layout (proto3 length-delimited encoding):
    * <pre>
-   *   BlockHeader field 6 (message):  tag(1B) + varint(bodyLen) + body
+   *   BlockHeader field 3 (message):  tag(1B) + varint(bodyLen) + body
    *   PQAuthSig body:
    *     field 1 (scheme, enum/varint): tag(1B) + value(1B)
    *     field 2 (public_key, bytes):   tag(1B) + varint(pubKeyLen) + pubKeyLen

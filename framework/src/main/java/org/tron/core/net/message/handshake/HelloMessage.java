@@ -220,7 +220,7 @@ public class HelloMessage extends TronMessage {
 
     // PQ signatures are bounded by scheme and reject nested unknown fields.
     if (this.helloMessage.hasPqAuthSig()
-        && !PQAuthSigValidator.isLengthWithinBounds(this.helloMessage.getPqAuthSig())) {
+        && !PQAuthSigValidator.isValidForRelay(this.helloMessage.getPqAuthSig())) {
       return false;
     }
 

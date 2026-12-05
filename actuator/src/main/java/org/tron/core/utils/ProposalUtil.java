@@ -983,17 +983,17 @@ public class ProposalUtil {
         }
         break;
       }
-      case ALLOW_SLH_DSA_SHA2_128S: {
+      case ALLOW_SLH_DSA: {
         if (!forkController.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)) {
-          throw new ContractValidateException("Bad chain parameter id [ALLOW_SLH_DSA_SHA2_128S]");
+          throw new ContractValidateException("Bad chain parameter id [ALLOW_SLH_DSA]");
         }
         if (value != 0 && value != 1) {
           throw new ContractValidateException(
-              "This value[ALLOW_SLH_DSA_SHA2_128S] is only allowed to be 0 or 1");
+              "This value[ALLOW_SLH_DSA] is only allowed to be 0 or 1");
         }
-        if (dynamicPropertiesStore.getAllowSlhDsaSha2128s() == value) {
+        if (dynamicPropertiesStore.getAllowSlhDsa() == value) {
           throw new ContractValidateException(
-              "[ALLOW_SLH_DSA_SHA2_128S] has been set to " + value + ", no need to propose again");
+              "[ALLOW_SLH_DSA] has been set to " + value + ", no need to propose again");
         }
         break;
       }
@@ -1185,7 +1185,7 @@ public class ProposalUtil {
     ALLOW_TVM_RESOURCE_OPTIMIZATION(104), // 0, 1
     ALLOW_FN_DSA_512(1000), // 0, 1
     ALLOW_ML_DSA_44(1001), // 0, 1
-    ALLOW_SLH_DSA_SHA2_128S(1002); // 0, 1
+    ALLOW_SLH_DSA(1002); // 0, 1
     private long code;
 
     ProposalType(long code) {

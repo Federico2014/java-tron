@@ -1115,7 +1115,7 @@ public class ProposalUtilTest extends BaseTest {
   @Test
   public void slhProposalRequiresNewForkAndAChangeOfState() throws Exception {
     ForkController fork = Mockito.mock(ForkController.class);
-    long code = ProposalType.ALLOW_SLH_DSA_SHA2_128S.getCode();
+    long code = ProposalType.ALLOW_SLH_DSA.getCode();
     assertEquals(1002L, code);
     ThrowingRunnable enable = () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
     assertThrows(ContractValidateException.class, enable);
@@ -1131,13 +1131,18 @@ public class ProposalUtilTest extends BaseTest {
       Assert.assertTrue(ProposalService.process(dbManager, proposal));
       Assert.assertTrue(dynamicPropertiesStore.isPqSchemeAllowed(
           Protocol.PQScheme.SLH_DSA_SHA2_128S));
+      Assert.assertTrue(dynamicPropertiesStore.isPqSchemeAllowed(
+          Protocol.PQScheme.SLH_DSA_SHA2_128F));
       assertThrows(ContractValidateException.class, enable);
       ProposalUtil.validator(dynamicPropertiesStore, fork, code, 0);
     } finally {
       ProposalService.process(dbManager, new ProposalCapsule(Protocol.Proposal.newBuilder()
           .putParameters(code, 0L).build()));
     }
-    Assert.assertFalse(dynamicPropertiesStore.allowSlhDsaSha2128s());
+    Assert.assertFalse(dynamicPropertiesStore.isPqSchemeAllowed(
+        Protocol.PQScheme.SLH_DSA_SHA2_128S));
+    Assert.assertFalse(dynamicPropertiesStore.isPqSchemeAllowed(
+        Protocol.PQScheme.SLH_DSA_SHA2_128F));
   }
 
   @Test

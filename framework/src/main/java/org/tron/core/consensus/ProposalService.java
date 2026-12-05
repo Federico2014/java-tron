@@ -422,8 +422,8 @@ public class ProposalService extends ProposalUtil {
           manager.getDynamicPropertiesStore().saveAllowMlDsa44(entry.getValue());
           break;
         }
-        case ALLOW_SLH_DSA_SHA2_128S: {
-          manager.getDynamicPropertiesStore().saveAllowSlhDsaSha2128s(entry.getValue());
+        case ALLOW_SLH_DSA: {
+          manager.getDynamicPropertiesStore().saveAllowSlhDsa(entry.getValue());
           break;
         }
         case ALLOW_OPTIMIZE_TVM_STORAGE: {

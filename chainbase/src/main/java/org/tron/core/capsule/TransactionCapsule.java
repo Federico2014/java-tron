@@ -625,8 +625,10 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     }
     // A cached success can outlive a proposal deactivation or a chain rollback.
     for (PQAuthSig signature : transaction.getPqAuthSigList()) {
-      if (signature.getScheme() == PQScheme.SLH_DSA_SHA2_128S && !store.allowSlhDsaSha2128s()) {
-        throw new ValidateSignatureException("pq_auth_sig scheme SLH_DSA_SHA2_128S is not allowed");
+      PQScheme scheme = signature.getScheme();
+      if (!PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)
+          || (scheme == PQScheme.SLH_DSA_SHA2_128S && !store.allowSlhDsa())) {
+        throw new ValidateSignatureException("pq_auth_sig scheme " + scheme + " is not allowed");
       }
     }
     return true;
@@ -726,7 +728,8 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
         throw new SignatureFormatException("pq_auth_sig contains unknown fields");
       }
       PQScheme scheme = witness.getScheme();
-      if (!dynamicPropertiesStore.isPqSchemeAllowed(scheme)) {
+      if (!PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)
+          || !dynamicPropertiesStore.isPqSchemeAllowed(scheme)) {
         throw new PermissionException(scheme + " is not allowed");
       }
       byte[] pk = witness.getPublicKey().toByteArray();

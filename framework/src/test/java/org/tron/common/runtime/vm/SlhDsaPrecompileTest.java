@@ -5,15 +5,19 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNull;
 
 import java.util.Arrays;
+import java.util.Collections;
 import org.bouncycastle.util.encoders.Hex;
 import org.junit.After;
 import org.junit.Test;
+import org.tron.common.crypto.pqc.PQSchemeRegistry;
+import org.tron.common.crypto.pqc.PQSignature;
 import org.tron.common.crypto.pqc.SLHDSA;
 import org.tron.common.utils.ByteUtil;
 import org.tron.common.utils.client.utils.AbiUtil;
 import org.tron.core.vm.PrecompiledContracts;
 import org.tron.core.vm.PrecompiledContracts.PrecompiledContract;
 import org.tron.core.vm.config.VMConfig;
+import org.tron.protos.Protocol.PQScheme;
 
 public class SlhDsaPrecompileTest {
   private static final DataWord SINGLE = new DataWord(0x0200001b);
@@ -21,15 +25,15 @@ public class SlhDsaPrecompileTest {
 
   @After
   public void resetProposal() {
-    VMConfig.initAllowSlhDsaSha2128s(0);
+    VMConfig.initAllowSlhDsa(0);
   }
 
   @Test
   public void singleChecksProposalWireLayoutAndPrice() {
-    VMConfig.initAllowSlhDsaSha2128s(0);
+    VMConfig.initAllowSlhDsa(0);
     assertNull(PrecompiledContracts.getContractForAddress(SINGLE));
     assertNull(PrecompiledContracts.getContractForAddress(BATCH));
-    VMConfig.initAllowSlhDsaSha2128s(1);
+    VMConfig.initAllowSlhDsa(1);
     PrecompiledContract contract = PrecompiledContracts.getContractForAddress(SINGLE);
     SLHDSA key = new SLHDSA();
     byte[] msg = new byte[32];
@@ -44,8 +48,30 @@ public class SlhDsaPrecompileTest {
   }
 
   @Test
+  public void dedicatedPrecompilesRejectFastSignatures() {
+    VMConfig.initAllowSlhDsa(1);
+    PQSignature key = PQSchemeRegistry.fromSeed(PQScheme.SLH_DSA_SHA2_128F, new byte[48]);
+    byte[] msg = new byte[32];
+    byte[] sig = key.sign(msg);
+    byte[] pk = key.getPublicKey();
+    assertArrayEquals(DataWord.ZERO().getData(), PrecompiledContracts.getContractForAddress(SINGLE)
+        .execute(ByteUtil.merge(msg, sig, pk)).getRight());
+
+    String address = "0x" + Hex.toHexString(new DataWord(key.getAddress()).getData());
+    byte[] input = Hex.decode(AbiUtil.parseParameters("batch(bytes32,bytes[],bytes[],bytes32[])",
+        Arrays.asList("0x" + Hex.toHexString(msg),
+            Collections.singletonList("0x" + Hex.toHexString(sig)),
+            Collections.singletonList("0x" + Hex.toHexString(pk)),
+            Collections.singletonList(address))));
+    PrecompiledContract batch = PrecompiledContracts.getOptimizedContractForConstant(
+        PrecompiledContracts.getContractForAddress(BATCH));
+    batch.setConstantCall(true);
+    assertArrayEquals(DataWord.ZERO().getData(), batch.execute(input).getRight());
+  }
+
+  @Test
   public void batchVerifiesEachEntryAndChargesForBoth() {
-    VMConfig.initAllowSlhDsaSha2128s(1);
+    VMConfig.initAllowSlhDsa(1);
     PrecompiledContract contract = PrecompiledContracts.getOptimizedContractForConstant(
         PrecompiledContracts.getContractForAddress(BATCH));
     SLHDSA key = new SLHDSA();

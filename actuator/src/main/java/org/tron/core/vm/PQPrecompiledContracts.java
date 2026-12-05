@@ -721,7 +721,7 @@ public class PQPrecompiledContracts {
     @Override
     public long getEnergyForData(byte[] data) {
       // Preserve historical prices for malformed calldata and tag 3 before activation.
-      boolean allowSlhDsa = VMConfig.allowSlhDsaSha2128s();
+      boolean allowSlhDsa = VMConfig.allowSlhDsa();
       int worstPqEnergy = allowSlhDsa ? SLHDSA_ENERGY_PER_SIGN : WORST_PQ_ENERGY;
       int worstEnergy = StrictMathWrapper.max(ECDSA_ENERGY_PER_SIGN, worstPqEnergy);
       try {
@@ -837,8 +837,8 @@ public class PQPrecompiledContracts {
         for (int i = 0; i < schemes.length; i++) {
           PQScheme scheme = PQScheme.forNumber(schemes[i]);
           if (scheme == null || scheme == PQScheme.UNKNOWN_PQ_SCHEME
-              || !PQSchemeRegistry.contains(scheme)
-              || (scheme == PQScheme.SLH_DSA_SHA2_128S && !VMConfig.allowSlhDsaSha2128s())) {
+              || !PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)
+              || (scheme == PQScheme.SLH_DSA_SHA2_128S && !VMConfig.allowSlhDsa())) {
             return Pair.of(false, EMPTY_BYTE_ARRAY);
           }
           // Per-entry runtime gate: the scheme's proposal must be active even

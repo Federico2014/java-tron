@@ -34,6 +34,7 @@ import org.tron.common.crypto.ECKey.ECDSASignature;
 import org.tron.common.crypto.SignInterface;
 import org.tron.common.crypto.SignUtils;
 import org.tron.common.crypto.pqc.FNDSA512;
+import org.tron.common.crypto.pqc.PQSchemeRegistry;
 import org.tron.common.crypto.pqc.PQSignature;
 import org.tron.common.crypto.pqc.SLHDSA;
 import org.tron.common.parameter.CommonParameter;
@@ -486,18 +487,23 @@ public class RelayServiceTest extends BaseTest {
   public void testPqHelloMessage() throws Exception {
     checkPqHello(new FNDSA512(), new FNDSA512(),
         chainBaseManager.getDynamicPropertiesStore().getAllowFnDsa512(),
-        chainBaseManager.getDynamicPropertiesStore()::saveAllowFnDsa512);
+        chainBaseManager.getDynamicPropertiesStore()::saveAllowFnDsa512, true);
   }
 
   @Test
   public void testSlhDsaHelloMessage() throws Exception {
-    checkPqHello(new SLHDSA(), new SLHDSA(),
-        chainBaseManager.getDynamicPropertiesStore().getAllowSlhDsaSha2128s(),
-        chainBaseManager.getDynamicPropertiesStore()::saveAllowSlhDsaSha2128s);
+    PQSignature fast = PQSchemeRegistry.fromSeed(Protocol.PQScheme.SLH_DSA_SHA2_128F, new byte[48]);
+    checkPqHello(fast, fast,
+        chainBaseManager.getDynamicPropertiesStore().getAllowSlhDsa(),
+        chainBaseManager.getDynamicPropertiesStore()::saveAllowSlhDsa, false);
+    PQSignature small = new SLHDSA();
+    checkPqHello(small, small,
+        chainBaseManager.getDynamicPropertiesStore().getAllowSlhDsa(),
+        chainBaseManager.getDynamicPropertiesStore()::saveAllowSlhDsa, false);
   }
 
   private void checkPqHello(PQSignature pqKeypair, PQSignature strayKeypair,
-      long previousAllow, LongConsumer setAllow) throws Exception {
+      long previousAllow, LongConsumer setAllow, boolean relayAllowed) throws Exception {
     byte[] pqAddress = pqKeypair.getAddress();
     ByteString pqAddressBs = ByteString.copyFrom(pqAddress);
 
@@ -555,6 +561,11 @@ public class RelayServiceTest extends BaseTest {
     managerField.set(service, dbManager);
 
     try {
+      if (!relayAllowed) {
+        Assert.assertFalse(helloMessage.valid());
+        Assert.assertFalse(service.checkHelloMessage(helloMessage, channel));
+        return;
+      }
       Assert.assertTrue(base.getSerializedSize() <= HelloMessage.MAX_HELLO_MESSAGE_SIZE);
       // Happy path: valid PQ-only signature.
       Assert.assertTrue(service.checkHelloMessage(helloMessage, channel));

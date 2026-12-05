@@ -362,7 +362,7 @@ public class PrecompiledContracts {
     // so it is available whenever ANY registered PQ scheme is active. Per-entry
     // runtime checks inside the precompile still reject scheme tags whose
     // proposal hasn't passed.
-    if (VMConfig.allowFnDsa512() || VMConfig.allowMlDsa44() || VMConfig.allowSlhDsaSha2128s()) {
+    if (VMConfig.allowFnDsa512() || VMConfig.allowMlDsa44() || VMConfig.allowSlhDsa()) {
       if (address.equals(validateMultiPqSigAddr)) {
         return validateMultiPqSig;
       }
@@ -379,7 +379,7 @@ public class PrecompiledContracts {
       }
     }
 
-    if (VMConfig.allowSlhDsaSha2128s()) {
+    if (VMConfig.allowSlhDsa()) {
       if (address.equals(verifySlhDsaAddr)) {
         return verifySlhDsa;
       }

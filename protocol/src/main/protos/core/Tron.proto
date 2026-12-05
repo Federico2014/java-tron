@@ -24,7 +24,8 @@ enum PQScheme {
   UNKNOWN_PQ_SCHEME = 0;
   FN_DSA_512 = 1;
   ML_DSA_44 = 2;
-  SLH_DSA_SHA2_128S = 3;
+  SLH_DSA_SHA2_128S = 3; // Transactions and TVM verification.
+  SLH_DSA_SHA2_128F = 4; // Witness block headers.
 }
 
 // AccountId, (name, address) use name, (null, address) use address, (name, null) use name,

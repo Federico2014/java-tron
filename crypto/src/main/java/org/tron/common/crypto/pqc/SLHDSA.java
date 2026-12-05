@@ -14,33 +14,33 @@ import org.bouncycastle.crypto.prng.FixedSecureRandom;
 import org.bouncycastle.crypto.signers.SLHDSASigner;
 import org.tron.protos.Protocol.PQScheme;
 
-/** Pure FIPS 205 SLH-DSA-SHA2-128s with an empty signing context. */
+/** Pure FIPS 205 SLH-DSA with an empty signing context. */
 public final class SLHDSA implements PQSignature {
 
   public static final int PRIVATE_KEY_LENGTH = 64;
   public static final int PUBLIC_KEY_LENGTH = 32;
   public static final int SIGNATURE_LENGTH = 7856;
-  /** SLH-DSA-SHA2-128s requires 3 × n = 48 bytes of randomness for keygen (n = 16). */
+  /** Both SHA2-128 parameter sets require 3 × n = 48 bytes of randomness for keygen (n = 16). */
   public static final int SEED_LENGTH = 48;
-
-  private static final SLHDSAParameters PARAMS = SLHDSAParameters.sha2_128s;
 
   private static final SecureRandom RANDOM = new SecureRandom();
 
+  private final Variant variant;
   private final byte[] privateKey;
   private final byte[] publicKey;
 
   public SLHDSA() {
-    this(RANDOM);
+    this(Variant.SMALL, RANDOM);
   }
 
   public SLHDSA(byte[] seed) {
-    this(seedRandom(seed));
+    this(Variant.SMALL, seedRandom(seed));
   }
 
-  private SLHDSA(SecureRandom random) {
+  private SLHDSA(Variant variant, SecureRandom random) {
+    this.variant = variant;
     SLHDSAKeyPairGenerator generator = new SLHDSAKeyPairGenerator();
-    generator.init(new SLHDSAKeyGenerationParameters(random, PARAMS));
+    generator.init(new SLHDSAKeyGenerationParameters(random, variant.parameters));
     AsymmetricCipherKeyPair pair = generator.generateKeyPair();
     this.privateKey = ((SLHDSAPrivateKeyParameters) pair.getPrivate()).getEncoded();
     this.publicKey = ((SLHDSAPublicKeyParameters) pair.getPublic()).getEncoded();
@@ -54,9 +54,14 @@ public final class SLHDSA implements PQSignature {
   }
 
   public SLHDSA(byte[] privateKey, byte[] publicKey) {
+    this(Variant.SMALL, privateKey, publicKey);
+  }
+
+  private SLHDSA(Variant variant, byte[] privateKey, byte[] publicKey) {
+    this.variant = variant;
     validatePrivateKeyBytes(privateKey);
     this.privateKey = privateKey.clone();
-    this.publicKey = derivePublicKey(this.privateKey);
+    this.publicKey = variant.derivePublicKey(this.privateKey);
     if (!MessageDigest.isEqual(this.publicKey, publicKey)) {
       throw new IllegalArgumentException("SLH-DSA private/public key mismatch");
     }
@@ -64,7 +69,7 @@ public final class SLHDSA implements PQSignature {
 
   @Override
   public PQScheme getScheme() {
-    return PQScheme.SLH_DSA_SHA2_128S;
+    return variant.scheme;
   }
 
   @Override
@@ -79,7 +84,7 @@ public final class SLHDSA implements PQSignature {
 
   @Override
   public int getSignatureLength() {
-    return SIGNATURE_LENGTH;
+    return variant.signatureLength;
   }
 
   @Override
@@ -99,51 +104,91 @@ public final class SLHDSA implements PQSignature {
 
   @Override
   public byte[] sign(byte[] message) {
-    return sign(privateKey, message);
+    return variant.sign(privateKey, message);
   }
 
   @Override
   public boolean verify(byte[] message, byte[] signature) {
-    return verify(publicKey, message, signature);
+    return variant.verify(publicKey, message, signature);
   }
 
   public static boolean verify(byte[] publicKey, byte[] message, byte[] signature) {
-    if (publicKey == null || publicKey.length != PUBLIC_KEY_LENGTH) {
-      throw new IllegalArgumentException(
-          "SLH-DSA public key length must be " + PUBLIC_KEY_LENGTH);
-    }
-    if (signature == null || signature.length != SIGNATURE_LENGTH) {
-      throw new IllegalArgumentException(
-          "SLH-DSA signature length must be " + SIGNATURE_LENGTH);
-    }
-    if (message == null) {
-      throw new IllegalArgumentException("message must not be null");
-    }
-    SLHDSAPublicKeyParameters pk = new SLHDSAPublicKeyParameters(PARAMS, publicKey);
-    SLHDSASigner verifier = new SLHDSASigner();
-    verifier.init(false, pk);
-    return verifier.verifySignature(message, signature);
+    return Variant.SMALL.verify(publicKey, message, signature);
   }
 
   public static byte[] sign(byte[] privateKey, byte[] message) {
-    validatePrivateKeyBytes(privateKey);
-    if (message == null) {
-      throw new IllegalArgumentException("message must not be null");
-    }
-    SLHDSAPrivateKeyParameters sk = new SLHDSAPrivateKeyParameters(PARAMS, privateKey);
-    SLHDSASigner signer = new SLHDSASigner();
-    signer.init(true, new ParametersWithRandom(sk, RANDOM));
-    return signer.generateSignature(message);
+    return Variant.SMALL.sign(privateKey, message);
   }
 
-  /** Rebuild the root from the keygen seeds so corrupt witness keys fail at import. */
   public static byte[] derivePublicKey(byte[] privateKey) {
-    validatePrivateKeyBytes(privateKey);
-    SLHDSA keypair = new SLHDSA(Arrays.copyOf(privateKey, SEED_LENGTH));
-    if (!MessageDigest.isEqual(privateKey, keypair.privateKey)) {
-      throw new IllegalArgumentException("SLH-DSA private key has an inconsistent root");
+    return Variant.SMALL.derivePublicKey(privateKey);
+  }
+
+  enum Variant implements PQSchemeRegistry.SignatureOps {
+    SMALL(PQScheme.SLH_DSA_SHA2_128S, SLHDSAParameters.sha2_128s, SIGNATURE_LENGTH),
+    FAST(PQScheme.SLH_DSA_SHA2_128F, SLHDSAParameters.sha2_128f, 17088);
+
+    final PQScheme scheme;
+    final int signatureLength;
+    private final SLHDSAParameters parameters;
+
+    Variant(PQScheme scheme, SLHDSAParameters parameters, int signatureLength) {
+      this.scheme = scheme;
+      this.parameters = parameters;
+      this.signatureLength = signatureLength;
     }
-    return keypair.getPublicKey();
+
+    @Override
+    public SLHDSA fromSeed(byte[] seed) {
+      return new SLHDSA(this, seedRandom(seed));
+    }
+
+    @Override
+    public SLHDSA fromKeypair(byte[] privateKey, byte[] publicKey) {
+      return new SLHDSA(this, privateKey, publicKey);
+    }
+
+    @Override
+    public boolean verify(byte[] publicKey, byte[] message, byte[] signature) {
+      if (publicKey == null || publicKey.length != PUBLIC_KEY_LENGTH) {
+        throw new IllegalArgumentException(
+            "SLH-DSA public key length must be " + PUBLIC_KEY_LENGTH);
+      }
+      if (signature == null || signature.length != signatureLength) {
+        throw new IllegalArgumentException(
+            "SLH-DSA signature length must be " + signatureLength);
+      }
+      if (message == null) {
+        throw new IllegalArgumentException("message must not be null");
+      }
+      SLHDSAPublicKeyParameters pk = new SLHDSAPublicKeyParameters(parameters, publicKey);
+      SLHDSASigner verifier = new SLHDSASigner();
+      verifier.init(false, pk);
+      return verifier.verifySignature(message, signature);
+    }
+
+    @Override
+    public byte[] sign(byte[] privateKey, byte[] message) {
+      validatePrivateKeyBytes(privateKey);
+      if (message == null) {
+        throw new IllegalArgumentException("message must not be null");
+      }
+      SLHDSAPrivateKeyParameters sk = new SLHDSAPrivateKeyParameters(parameters, privateKey);
+      SLHDSASigner signer = new SLHDSASigner();
+      signer.init(true, new ParametersWithRandom(sk, RANDOM));
+      return signer.generateSignature(message);
+    }
+
+    /** Rebuild the root from the keygen seeds so corrupt witness keys fail at import. */
+    @Override
+    public byte[] derivePublicKey(byte[] privateKey) {
+      validatePrivateKeyBytes(privateKey);
+      SLHDSA keypair = fromSeed(Arrays.copyOf(privateKey, SEED_LENGTH));
+      if (!MessageDigest.isEqual(privateKey, keypair.privateKey)) {
+        throw new IllegalArgumentException("SLH-DSA private key has an inconsistent root");
+      }
+      return keypair.getPublicKey();
+    }
   }
 
   private static void validatePrivateKeyBytes(byte[] privateKey) {

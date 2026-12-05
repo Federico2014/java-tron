@@ -31,6 +31,7 @@ import org.tron.common.crypto.ECKey;
 import org.tron.common.crypto.pqc.FNDSA512;
 import org.tron.common.crypto.pqc.MLDSA44;
 import org.tron.common.crypto.pqc.PQSchemeRegistry;
+import org.tron.common.crypto.pqc.PQSignature;
 import org.tron.common.crypto.pqc.SLHDSA;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ByteUtil;
@@ -357,18 +358,41 @@ public class TransactionCapsuleTest extends BaseTest {
             .setPublicKey(ByteString.copyFrom(key.getPublicKey()))
             .setSignature(ByteString.copyFrom(key.sign(txId(tx))))).build());
     DynamicPropertiesStore store = dbManager.getDynamicPropertiesStore();
-    long previous = store.getAllowSlhDsaSha2128s();
+    long previous = store.getAllowSlhDsa();
     try {
-      store.saveAllowSlhDsaSha2128s(0);
+      store.saveAllowSlhDsa(0);
       Assert.assertThrows(ValidateSignatureException.class,
           () -> signed.validateSignature(dbManager.getAccountStore(), store));
-      store.saveAllowSlhDsaSha2128s(1);
+      store.saveAllowSlhDsa(1);
       Assert.assertTrue(signed.validateSignature(dbManager.getAccountStore(), store));
-      store.saveAllowSlhDsaSha2128s(0);
+      store.saveAllowSlhDsa(0);
       Assert.assertThrows(ValidateSignatureException.class,
           () -> signed.validateSignature(dbManager.getAccountStore(), store));
     } finally {
-      store.saveAllowSlhDsaSha2128s(previous);
+      store.saveAllowSlhDsa(previous);
+    }
+  }
+
+  @Test
+  public void fastSlhTransferRejectedWithActiveProposalAndPermission() throws Exception {
+    PQSignature key = PQSchemeRegistry.fromSeed(PQScheme.SLH_DSA_SHA2_128F, new byte[48]);
+    putAccountWithPQPermission(PQ_OWNER_HEX, key.getPublicKey(), key.getScheme());
+    Transaction tx = buildTransferTx(PQ_OWNER_HEX, 0);
+    TransactionCapsule signed = new TransactionCapsule(tx.toBuilder()
+        .addPqAuthSig(PQAuthSig.newBuilder().setScheme(key.getScheme())
+            .setPublicKey(ByteString.copyFrom(key.getPublicKey()))
+            .setSignature(ByteString.copyFrom(key.sign(txId(tx))))).build());
+    DynamicPropertiesStore store = dbManager.getDynamicPropertiesStore();
+    long previous = store.getAllowSlhDsa();
+    try {
+      store.saveAllowSlhDsa(1);
+      Assert.assertThrows(ValidateSignatureException.class,
+          () -> signed.validateSignature(dbManager.getAccountStore(), store));
+      signed.setVerified(true);
+      Assert.assertThrows(ValidateSignatureException.class,
+          () -> signed.validateSignature(dbManager.getAccountStore(), store));
+    } finally {
+      store.saveAllowSlhDsa(previous);
     }
   }
 
