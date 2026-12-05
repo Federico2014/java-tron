@@ -1045,9 +1045,10 @@ public class ProposalUtilTest extends BaseTest {
   public void blockVersionCheck() {
     Assert.assertEquals(40, ForkBlockVersionEnum.VERSION_4_8_2_4_PQ1.getValue());
     Assert.assertEquals(41, ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
-    Assert.assertEquals(42, Parameter.ChainConstant.BLOCK_VERSION);
+    Assert.assertEquals(42, ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getValue());
+    Assert.assertEquals(43, Parameter.ChainConstant.BLOCK_VERSION);
     Assert.assertEquals(Parameter.ChainConstant.BLOCK_VERSION,
-        ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getValue());
+        ForkBlockVersionEnum.VERSION_4_8_3_PQ3.getValue());
   }
 
   @Test
@@ -1110,6 +1111,34 @@ public class ProposalUtilTest extends BaseTest {
       Assert.fail("Should pass when toggling 1 -> 0: " + e.getMessage());
     }
     dynamicPropertiesStore.saveAllowFnDsa512(0L);
+  }
+
+  @Test
+  public void pqNewAccountFeeUsesIndependentForkAndProposal() throws Exception {
+    ForkController fork = Mockito.mock(ForkController.class);
+    long code = ProposalType.ALLOW_PQ_NEW_ACCOUNT_FEE.getCode();
+    assertEquals(1003L, code);
+    assertEquals(0L, dynamicPropertiesStore.getAllowPqNewAccountFee());
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)).thenReturn(true);
+    ThrowingRunnable enable = () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
+    assertThrows(ContractValidateException.class, enable);
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ3)).thenReturn(true);
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 2));
+    ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
+    long slh = dynamicPropertiesStore.getAllowSlhDsa();
+    try {
+      Assert.assertTrue(ProposalService.process(dbManager, new ProposalCapsule(
+          Protocol.Proposal.newBuilder().putParameters(code, 1L).build())));
+      assertEquals(1L, dynamicPropertiesStore.getAllowPqNewAccountFee());
+      assertThrows(ContractValidateException.class, enable);
+      ProposalUtil.validator(dynamicPropertiesStore, fork, code, 0);
+    } finally {
+      ProposalService.process(dbManager, new ProposalCapsule(
+          Protocol.Proposal.newBuilder().putParameters(code, 0L).build()));
+    }
+    assertEquals(0L, dynamicPropertiesStore.getAllowPqNewAccountFee());
+    assertEquals(slh, dynamicPropertiesStore.getAllowSlhDsa());
   }
 
   @Test
