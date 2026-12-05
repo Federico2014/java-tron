@@ -422,6 +422,14 @@ public class ProposalService extends ProposalUtil {
           manager.getDynamicPropertiesStore().saveAllowMlDsa44(entry.getValue());
           break;
         }
+        case ALLOW_SLH_DSA: {
+          manager.getDynamicPropertiesStore().saveAllowSlhDsa(entry.getValue());
+          break;
+        }
+        case ALLOW_PQ_NEW_ACCOUNT_FEE: {
+          manager.getDynamicPropertiesStore().saveAllowPqNewAccountFee(entry.getValue());
+          break;
+        }
         case ALLOW_OPTIMIZE_TVM_STORAGE: {
           manager.getDynamicPropertiesStore().saveAllowOptimizeTvmStorage(entry.getValue());
           break;

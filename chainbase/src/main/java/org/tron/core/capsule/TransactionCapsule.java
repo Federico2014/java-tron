@@ -618,13 +618,29 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     }
   }
 
+  private boolean canUseVerifiedSignature(DynamicPropertiesStore store)
+      throws ValidateSignatureException {
+    if (!isVerified) {
+      return false;
+    }
+    // A cached success can outlive a proposal deactivation or a chain rollback.
+    for (PQAuthSig signature : transaction.getPqAuthSigList()) {
+      PQScheme scheme = signature.getScheme();
+      if (!PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)
+          || (scheme == PQScheme.SLH_DSA_SHA2_128S && !store.allowSlhDsa())) {
+        throw new ValidateSignatureException("pq_auth_sig scheme " + scheme + " is not allowed");
+      }
+    }
+    return true;
+  }
+
   /**
    * validate signature
    */
   public boolean validatePubSignature(AccountStore accountStore,
       DynamicPropertiesStore dynamicPropertiesStore)
       throws ValidateSignatureException {
-    if (!isVerified) {
+    if (!canUseVerifiedSignature(dynamicPropertiesStore)) {
 
       if (this.transaction.getPqAuthSigCount() > 0 &&
           !dynamicPropertiesStore.isAnyPqSchemeAllowed()) {
@@ -712,7 +728,8 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
         throw new SignatureFormatException("pq_auth_sig contains unknown fields");
       }
       PQScheme scheme = witness.getScheme();
-      if (!dynamicPropertiesStore.isPqSchemeAllowed(scheme)) {
+      if (!PQSchemeRegistry.TRANSACTION_SCHEMES.contains(scheme)
+          || !dynamicPropertiesStore.isPqSchemeAllowed(scheme)) {
         throw new PermissionException(scheme + " is not allowed");
       }
       byte[] pk = witness.getPublicKey().toByteArray();
@@ -754,7 +771,7 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
    */
   public synchronized boolean validateSignature(AccountStore accountStore,
       DynamicPropertiesStore dynamicPropertiesStore) throws ValidateSignatureException {
-    if (!isVerified) {
+    if (!canUseVerifiedSignature(dynamicPropertiesStore)) {
       //Do not support multi contracts in one transaction
       Transaction.Contract contract = this.getInstance().getRawData().getContract(0);
       if (contract.getType() != ContractType.ShieldedTransferContract) {

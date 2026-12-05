@@ -15,6 +15,7 @@ import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
+import org.mockito.Mockito;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
 import org.tron.common.utils.ByteArray;
@@ -1042,18 +1043,12 @@ public class ProposalUtilTest extends BaseTest {
 
   @Test
   public void blockVersionCheck() {
-    // Block version 40 advertises VERSION_4_8_3_PQ1: the CLOSE_EXCHANGE
-    // fork is live-ready. Activation still requires the 80% witness fork voting of
-    // VERSION_4_8_3_PQ1, and closing exchanges additionally requires a committee proposal, so
-    // the version bump alone does not change consensus behaviour.
-    Assert.assertEquals(41, Parameter.ChainConstant.BLOCK_VERSION);
     Assert.assertEquals(40, ForkBlockVersionEnum.VERSION_4_8_2_4_PQ1.getValue());
+    Assert.assertEquals(41, ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
+    Assert.assertEquals(42, ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getValue());
+    Assert.assertEquals(43, Parameter.ChainConstant.BLOCK_VERSION);
     Assert.assertEquals(Parameter.ChainConstant.BLOCK_VERSION,
-        ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
-    // The previous hard fork stays strictly below the advertised block version.
-    Assert.assertTrue("VERSION_4_8_2_4_PQ1 must be below BLOCK_VERSION",
-        ForkBlockVersionEnum.VERSION_4_8_2_4_PQ1.getValue()
-            < Parameter.ChainConstant.BLOCK_VERSION);
+        ForkBlockVersionEnum.VERSION_4_8_3_PQ3.getValue());
   }
 
   @Test
@@ -1116,6 +1111,67 @@ public class ProposalUtilTest extends BaseTest {
       Assert.fail("Should pass when toggling 1 -> 0: " + e.getMessage());
     }
     dynamicPropertiesStore.saveAllowFnDsa512(0L);
+  }
+
+  @Test
+  public void pqNewAccountFeeUsesIndependentForkAndProposal() throws Exception {
+    ForkController fork = Mockito.mock(ForkController.class);
+    long code = ProposalType.ALLOW_PQ_NEW_ACCOUNT_FEE.getCode();
+    assertEquals(1003L, code);
+    assertEquals(0L, dynamicPropertiesStore.getAllowPqNewAccountFee());
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)).thenReturn(true);
+    ThrowingRunnable enable = () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
+    assertThrows(ContractValidateException.class, enable);
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ3)).thenReturn(true);
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 2));
+    ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
+    long slh = dynamicPropertiesStore.getAllowSlhDsa();
+    try {
+      Assert.assertTrue(ProposalService.process(dbManager, new ProposalCapsule(
+          Protocol.Proposal.newBuilder().putParameters(code, 1L).build())));
+      assertEquals(1L, dynamicPropertiesStore.getAllowPqNewAccountFee());
+      assertThrows(ContractValidateException.class, enable);
+      ProposalUtil.validator(dynamicPropertiesStore, fork, code, 0);
+    } finally {
+      ProposalService.process(dbManager, new ProposalCapsule(
+          Protocol.Proposal.newBuilder().putParameters(code, 0L).build()));
+    }
+    assertEquals(0L, dynamicPropertiesStore.getAllowPqNewAccountFee());
+    assertEquals(slh, dynamicPropertiesStore.getAllowSlhDsa());
+  }
+
+  @Test
+  public void slhProposalRequiresNewForkAndAChangeOfState() throws Exception {
+    ForkController fork = Mockito.mock(ForkController.class);
+    long code = ProposalType.ALLOW_SLH_DSA.getCode();
+    assertEquals(1002L, code);
+    ThrowingRunnable enable = () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
+    assertThrows(ContractValidateException.class, enable);
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)).thenReturn(true);
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 2));
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 0));
+    ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
+    ProposalCapsule proposal = new ProposalCapsule(Protocol.Proposal.newBuilder()
+        .putParameters(code, 1L).build());
+    try {
+      Assert.assertTrue(ProposalService.process(dbManager, proposal));
+      Assert.assertTrue(dynamicPropertiesStore.isPqSchemeAllowed(
+          Protocol.PQScheme.SLH_DSA_SHA2_128S));
+      Assert.assertTrue(dynamicPropertiesStore.isPqSchemeAllowed(
+          Protocol.PQScheme.SLH_DSA_SHA2_128F));
+      assertThrows(ContractValidateException.class, enable);
+      ProposalUtil.validator(dynamicPropertiesStore, fork, code, 0);
+    } finally {
+      ProposalService.process(dbManager, new ProposalCapsule(Protocol.Proposal.newBuilder()
+          .putParameters(code, 0L).build()));
+    }
+    Assert.assertFalse(dynamicPropertiesStore.isPqSchemeAllowed(
+        Protocol.PQScheme.SLH_DSA_SHA2_128S));
+    Assert.assertFalse(dynamicPropertiesStore.isPqSchemeAllowed(
+        Protocol.PQScheme.SLH_DSA_SHA2_128F));
   }
 
   @Test

@@ -25,8 +25,8 @@ import org.tron.protos.contract.BalanceContract.TransferContract;
 
 /**
  * Demo client that connects to {@link PQWitnessNode} and broadcasts a
- * PQ-signed transfer transaction. Scheme is selected via {@code -Dpqc.scheme}
- * (FN_DSA_512 or ML_DSA_44, default FN_DSA_512) and must match the witness node.
+ * PQ-signed transfer transaction. Scheme is selectable via {@code -Dpqc.tx.scheme}
+ * (default FN_DSA_512, or 128s when the witness uses 128f).
  *
  * The keypair is derived from the same fixed seed used by PQWitnessNode, so no
  * out-of-band key exchange is needed.
@@ -38,14 +38,15 @@ import org.tron.protos.contract.BalanceContract.TransferContract;
  *     ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQClient
  *
  * Optional JVM args:
- *   -Dpqc.scheme=FN_DSA_512  (default; or ML_DSA_44)
+ *   -Dpqc.tx.scheme=SLH_DSA_SHA2_128S  (overrides the default transaction scheme)
  *   -Dpqc.host=localhost     (default: localhost)
  *   -Dpqc.port=50051         (default: 50051)
  */
 public class PQClient {
 
   private static final PQScheme PQ_SCHEME = PQScheme.valueOf(
-      System.getProperty("pqc.scheme", PQWitnessNode.PQ_SCHEME.name()));
+      System.getProperty("pqc.tx.scheme", PQWitnessNode.PQ_SCHEME == PQScheme.SLH_DSA_SHA2_128F
+          ? PQScheme.SLH_DSA_SHA2_128S.name() : PQWitnessNode.PQ_SCHEME.name()));
   private static final String HOST = System.getProperty("pqc.host", "localhost");
   private static final int PORT = Integer.parseInt(System.getProperty("pqc.port", "50051"));
 
@@ -61,6 +62,9 @@ public class PQClient {
         .setLevel(ch.qos.logback.classic.Level.INFO);
 
     // ── 1. Derive user keypair from same fixed seed as PQWitnessNode ─────
+    if (!PQSchemeRegistry.TRANSACTION_SCHEMES.contains(PQ_SCHEME)) {
+      throw new IllegalArgumentException("Unsupported transaction signing scheme: " + PQ_SCHEME);
+    }
     byte[] userSeed = new byte[PQSchemeRegistry.getSeedLength(PQ_SCHEME)];
     Arrays.fill(userSeed, (byte) 0x02);
     PQSignature userKp = PQSchemeRegistry.fromSeed(PQ_SCHEME, userSeed);

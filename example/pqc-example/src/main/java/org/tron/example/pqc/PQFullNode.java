@@ -64,7 +64,7 @@ public class PQFullNode {
     PQSignature witnessKp = PQSchemeRegistry.fromSeed(
         PQWitnessNode.PQ_SCHEME, PQWitnessNode.WITNESS_SEED);
     Map<PQScheme, byte[]> userPubs = new EnumMap<>(PQScheme.class);
-    for (PQScheme scheme : PQSchemeRegistry.registeredSchemes()) {
+    for (PQScheme scheme : PQSchemeRegistry.TRANSACTION_SCHEMES) {
       userPubs.put(scheme,
           PQSchemeRegistry.fromSeed(scheme, PQWitnessNode.USER_SEEDS.get(scheme))
               .getPublicKey());
