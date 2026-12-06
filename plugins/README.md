@@ -333,7 +333,7 @@ Generate a new post-quantum key JSON file.
 
 ### Common Options
 
-- `--scheme`: PQ signature scheme, default: `FN_DSA_512`. Valid values: `FN_DSA_512`, `ML_DSA_44`, `SLH_DSA_SHA2_128S`, `SLH_DSA_SHA2_128F`. For SLH-DSA, choose 128s for transactions and 128f for SR block signing.
+- `--scheme`: PQ signature scheme, default: `FN_DSA_512`. Valid values: `FN_DSA_512`, `ML_DSA_44`, `SLH_DSA_SHA2_128S`, `SLH_DSA_SHA2_128F`. For SLH-DSA, choose 128s for transactions and 128f for SR block signing and fast-forward relay authentication.
 - `--output-dir`: Output directory, default: `Wallet`. Created automatically if missing.
 - `--json`: Print a JSON summary (address, scheme, file path) to stdout instead of human-readable text.
 - `-h | --help`: Provide the help info.

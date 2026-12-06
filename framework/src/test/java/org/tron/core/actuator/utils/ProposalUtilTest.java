@@ -27,6 +27,7 @@ import org.tron.core.config.Parameter;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.config.args.Args;
 import org.tron.core.consensus.ProposalService;
+import org.tron.core.db2.ISession;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.core.utils.ProposalUtil;
@@ -1045,10 +1046,9 @@ public class ProposalUtilTest extends BaseTest {
   public void blockVersionCheck() {
     Assert.assertEquals(40, ForkBlockVersionEnum.VERSION_4_8_2_4_PQ1.getValue());
     Assert.assertEquals(41, ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
-    Assert.assertEquals(42, ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getValue());
-    Assert.assertEquals(43, Parameter.ChainConstant.BLOCK_VERSION);
+    Assert.assertEquals(42, Parameter.ChainConstant.BLOCK_VERSION);
     Assert.assertEquals(Parameter.ChainConstant.BLOCK_VERSION,
-        ForkBlockVersionEnum.VERSION_4_8_3_PQ3.getValue());
+        ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getValue());
   }
 
   @Test
@@ -1114,31 +1114,31 @@ public class ProposalUtilTest extends BaseTest {
   }
 
   @Test
-  public void pqNewAccountFeeUsesIndependentForkAndProposal() throws Exception {
+  public void pqNewAccountFeeUsesSharedForkAndIndependentProposal() throws Exception {
     ForkController fork = Mockito.mock(ForkController.class);
     long code = ProposalType.ALLOW_PQ_NEW_ACCOUNT_FEE.getCode();
     assertEquals(1003L, code);
     assertEquals(0L, dynamicPropertiesStore.getAllowPqNewAccountFee());
-    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)).thenReturn(true);
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ1)).thenReturn(true);
     ThrowingRunnable enable = () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
     assertThrows(ContractValidateException.class, enable);
-    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ3)).thenReturn(true);
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)).thenReturn(true);
+    ThrowingRunnable disable = () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 0);
+    assertEquals("This value[ALLOW_PQ_NEW_ACCOUNT_FEE] is only allowed to be 1",
+        assertThrows(ContractValidateException.class, disable).getMessage());
     assertThrows(ContractValidateException.class,
         () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 2));
     ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
     long slh = dynamicPropertiesStore.getAllowSlhDsa();
-    try {
+    try (ISession session = dbManager.getRevokingStore().buildSession(true)) {
       Assert.assertTrue(ProposalService.process(dbManager, new ProposalCapsule(
           Protocol.Proposal.newBuilder().putParameters(code, 1L).build())));
       assertEquals(1L, dynamicPropertiesStore.getAllowPqNewAccountFee());
       assertThrows(ContractValidateException.class, enable);
-      ProposalUtil.validator(dynamicPropertiesStore, fork, code, 0);
-    } finally {
-      ProposalService.process(dbManager, new ProposalCapsule(
-          Protocol.Proposal.newBuilder().putParameters(code, 0L).build()));
+      assertThrows(ContractValidateException.class, disable);
+      assertEquals(slh, dynamicPropertiesStore.getAllowSlhDsa());
     }
     assertEquals(0L, dynamicPropertiesStore.getAllowPqNewAccountFee());
-    assertEquals(slh, dynamicPropertiesStore.getAllowSlhDsa());
   }
 
   @Test

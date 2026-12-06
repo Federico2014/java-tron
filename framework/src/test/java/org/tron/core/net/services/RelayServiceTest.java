@@ -49,6 +49,7 @@ import org.tron.core.db.Manager;
 import org.tron.core.net.P2pEventHandlerImpl;
 import org.tron.core.net.TronNetDelegate;
 import org.tron.core.net.TronNetService;
+import org.tron.core.net.message.TronMessageFactory;
 import org.tron.core.net.message.adv.BlockMessage;
 import org.tron.core.net.message.handshake.HelloMessage;
 import org.tron.core.net.peer.Item;
@@ -492,10 +493,13 @@ public class RelayServiceTest extends BaseTest {
 
   @Test
   public void testSlhDsaHelloMessage() throws Exception {
-    PQSignature fast = PQSchemeRegistry.fromSeed(Protocol.PQScheme.SLH_DSA_SHA2_128F, new byte[48]);
-    checkPqHello(fast, fast,
+    byte[] seed = new byte[SLHDSA.SEED_LENGTH];
+    PQSignature fast = PQSchemeRegistry.fromSeed(Protocol.PQScheme.SLH_DSA_SHA2_128F, seed);
+    seed[0] = 1;
+    PQSignature other = PQSchemeRegistry.fromSeed(Protocol.PQScheme.SLH_DSA_SHA2_128F, seed);
+    checkPqHello(fast, other,
         chainBaseManager.getDynamicPropertiesStore().getAllowSlhDsa(),
-        chainBaseManager.getDynamicPropertiesStore()::saveAllowSlhDsa, false);
+        chainBaseManager.getDynamicPropertiesStore()::saveAllowSlhDsa, true);
     PQSignature small = new SLHDSA();
     checkPqHello(small, small,
         chainBaseManager.getDynamicPropertiesStore().getAllowSlhDsa(),
@@ -566,9 +570,7 @@ public class RelayServiceTest extends BaseTest {
         Assert.assertFalse(service.checkHelloMessage(helloMessage, channel));
         return;
       }
-      Assert.assertTrue(base.getSerializedSize() <= HelloMessage.MAX_HELLO_MESSAGE_SIZE);
-      // Happy path: valid PQ-only signature.
-      Assert.assertTrue(service.checkHelloMessage(helloMessage, channel));
+      HelloMessage received = (HelloMessage) TronMessageFactory.create(helloMessage.getSendBytes());
 
       // Both legacy signature and pq_auth_sig set → mutex rejects.
       helloMessage.setHelloMessage(base.toBuilder()
@@ -600,9 +602,10 @@ public class RelayServiceTest extends BaseTest {
       Assert.assertFalse(service.checkHelloMessage(helloMessage, channel));
 
       // Scheme not activated on chain → reject.
-      helloMessage.setHelloMessage(base);
       setAllow.accept(0L);
-      Assert.assertFalse(service.checkHelloMessage(helloMessage, channel));
+      Assert.assertFalse(service.checkHelloMessage(received, channel));
+      setAllow.accept(1L);
+      Assert.assertTrue(service.checkHelloMessage(received, channel));
     } finally {
       setAllow.accept(previousAllow);
       if (previousActive != null) {

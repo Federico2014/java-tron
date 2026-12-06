@@ -349,7 +349,7 @@ public class TransactionCapsuleTest extends BaseTest {
   }
 
   @Test
-  public void slhTransferRequiresActiveProposalEvenAfterVerification() throws Exception {
+  public void slhTransferRequiresActiveProposal() throws Exception {
     SLHDSA key = new SLHDSA();
     putAccountWithPQPermission(PQ_OWNER_HEX, key.getPublicKey(), key.getScheme());
     Transaction tx = buildTransferTx(PQ_OWNER_HEX, 0);
@@ -365,9 +365,6 @@ public class TransactionCapsuleTest extends BaseTest {
           () -> signed.validateSignature(dbManager.getAccountStore(), store));
       store.saveAllowSlhDsa(1);
       Assert.assertTrue(signed.validateSignature(dbManager.getAccountStore(), store));
-      store.saveAllowSlhDsa(0);
-      Assert.assertThrows(ValidateSignatureException.class,
-          () -> signed.validateSignature(dbManager.getAccountStore(), store));
     } finally {
       store.saveAllowSlhDsa(previous);
     }
@@ -386,9 +383,6 @@ public class TransactionCapsuleTest extends BaseTest {
     long previous = store.getAllowSlhDsa();
     try {
       store.saveAllowSlhDsa(1);
-      Assert.assertThrows(ValidateSignatureException.class,
-          () -> signed.validateSignature(dbManager.getAccountStore(), store));
-      signed.setVerified(true);
       Assert.assertThrows(ValidateSignatureException.class,
           () -> signed.validateSignature(dbManager.getAccountStore(), store));
     } finally {

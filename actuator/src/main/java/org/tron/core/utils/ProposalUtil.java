@@ -998,12 +998,12 @@ public class ProposalUtil {
         break;
       }
       case ALLOW_PQ_NEW_ACCOUNT_FEE: {
-        if (!forkController.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ3)) {
+        if (!forkController.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)) {
           throw new ContractValidateException("Bad chain parameter id [ALLOW_PQ_NEW_ACCOUNT_FEE]");
         }
-        if (value != 0 && value != 1) {
+        if (value != 1) {
           throw new ContractValidateException(
-              "This value[ALLOW_PQ_NEW_ACCOUNT_FEE] is only allowed to be 0 or 1");
+              "This value[ALLOW_PQ_NEW_ACCOUNT_FEE] is only allowed to be 1");
         }
         if (dynamicPropertiesStore.getAllowPqNewAccountFee() == value) {
           throw new ContractValidateException(
@@ -1200,7 +1200,7 @@ public class ProposalUtil {
     ALLOW_FN_DSA_512(1000), // 0, 1
     ALLOW_ML_DSA_44(1001), // 0, 1
     ALLOW_SLH_DSA(1002), // 0, 1
-    ALLOW_PQ_NEW_ACCOUNT_FEE(1003); // 0, 1
+    ALLOW_PQ_NEW_ACCOUNT_FEE(1003); // 1
     private long code;
 
     ProposalType(long code) {

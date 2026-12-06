@@ -19,7 +19,7 @@ public final class PQAuthSigValidator {
   }
 
   public static boolean isValidForRelay(PQAuthSig signature) {
-    return PQSchemeRegistry.RELAY_SCHEMES.contains(signature.getScheme())
+    return PQSchemeRegistry.BLOCK_SCHEMES.contains(signature.getScheme())
         && isLengthWithinBounds(signature);
   }
 

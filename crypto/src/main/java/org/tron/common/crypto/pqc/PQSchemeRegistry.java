@@ -103,8 +103,6 @@ public final class PQSchemeRegistry {
       EnumSet.of(PQScheme.FN_DSA_512, PQScheme.ML_DSA_44, PQScheme.SLH_DSA_SHA2_128S));
   public static final Set<PQScheme> BLOCK_SCHEMES = Collections.unmodifiableSet(
       EnumSet.of(PQScheme.FN_DSA_512, PQScheme.ML_DSA_44, PQScheme.SLH_DSA_SHA2_128F));
-  public static final Set<PQScheme> RELAY_SCHEMES = Collections.unmodifiableSet(
-      EnumSet.of(PQScheme.FN_DSA_512, PQScheme.ML_DSA_44));
 
   private static final Map<PQScheme, SchemeInfo> SCHEMES;
 

@@ -18,7 +18,8 @@ public final class SLHDSA implements PQSignature {
 
   public static final int PRIVATE_KEY_LENGTH = 64;
   public static final int PUBLIC_KEY_LENGTH = 32;
-  public static final int SIGNATURE_LENGTH = 7856;
+  public static final int SHA2_128S_SIGNATURE_LENGTH = 7_856;
+  public static final int SHA2_128F_SIGNATURE_LENGTH = 17_088;
   /** Both SHA2-128 parameter sets require 3 × n = 48 bytes of randomness for keygen (n = 16). */
   public static final int SEED_LENGTH = 48;
 
@@ -124,8 +125,8 @@ public final class SLHDSA implements PQSignature {
   }
 
   enum Variant implements PQSchemeRegistry.SignatureOps {
-    SMALL(PQScheme.SLH_DSA_SHA2_128S, SLHDSAParameters.sha2_128s, SIGNATURE_LENGTH),
-    FAST(PQScheme.SLH_DSA_SHA2_128F, SLHDSAParameters.sha2_128f, 17088);
+    SMALL(PQScheme.SLH_DSA_SHA2_128S, SLHDSAParameters.sha2_128s, SHA2_128S_SIGNATURE_LENGTH),
+    FAST(PQScheme.SLH_DSA_SHA2_128F, SLHDSAParameters.sha2_128f, SHA2_128F_SIGNATURE_LENGTH);
 
     final PQScheme scheme;
     final int signatureLength;

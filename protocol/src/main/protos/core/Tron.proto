@@ -18,14 +18,14 @@ enum AccountType {
 
 // Post-quantum signature scheme identifier used by PQAuthSig.
 // 0 = proto3 default, never registered.
-// Values 3..15 are unassigned; allocation requires a TIP + governance proposal.
+// Values 5..15 are unassigned; allocation requires a TIP + governance proposal.
 // proto3 `reserved` is deliberately not used here — it would block future allocation.
 enum PQScheme {
   UNKNOWN_PQ_SCHEME = 0;
   FN_DSA_512 = 1;
   ML_DSA_44 = 2;
   SLH_DSA_SHA2_128S = 3; // Transactions and TVM verification.
-  SLH_DSA_SHA2_128F = 4; // Witness block headers.
+  SLH_DSA_SHA2_128F = 4; // Witness block headers and fast-forward Hello authentication.
 }
 
 // AccountId, (name, address) use name, (null, address) use address, (name, null) use name,

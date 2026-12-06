@@ -89,7 +89,7 @@ public class RelayService {
           .copyFrom(Args.getLocalWitnesses().getWitnessAccountAddress()) : null;
 
   private final ByteString pqWitnessAddress =
-      pqKeySize > 0 && PQSchemeRegistry.RELAY_SCHEMES.contains(
+      pqKeySize > 0 && PQSchemeRegistry.BLOCK_SCHEMES.contains(
           Args.getLocalWitnesses().getPqKeypairs().get(0).getScheme())
           && Args.getLocalWitnesses().getPqWitnessAccountAddress() != null ? ByteString
           .copyFrom(Args.getLocalWitnesses().getPqWitnessAccountAddress()) : null;
@@ -176,7 +176,7 @@ public class RelayService {
       }
       PqKeypair kp = lw.getPqKeypairs().get(0);
       PQScheme scheme = kp.getScheme();
-      if (!PQSchemeRegistry.RELAY_SCHEMES.contains(scheme)) {
+      if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(scheme)) {
         return;
       }
       byte[] privKey = ByteArray.fromHexString(kp.getPrivateKey());
@@ -289,7 +289,7 @@ public class RelayService {
   private boolean verifyPqAuthSig(byte[] digest, PQAuthSig pqAuthSig,
       ByteString witnessAddr, InetAddress remoteAddress) {
     PQScheme scheme = pqAuthSig.getScheme();
-    if (!PQSchemeRegistry.RELAY_SCHEMES.contains(scheme)
+    if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(scheme)
         || !manager.getDynamicPropertiesStore().isPqSchemeAllowed(scheme)) {
       logger.warn("HelloMessage from {}, pq_auth_sig scheme {} is not allowed on chain.",
           remoteAddress, scheme);

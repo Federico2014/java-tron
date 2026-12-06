@@ -43,17 +43,10 @@ public class NileForkVersionTest {
   }
 
   @Test
-  public void slhDsaUsesNextNileBlockVersion() {
+  public void pq2UsesNextNileBlockVersion() {
     ForkBlockVersionEnum fork = ForkBlockVersionEnum.VERSION_4_8_3_PQ2;
     assertEquals(42, fork.getValue());
-    assertSame(fork, ForkBlockVersionEnum.getForkBlockVersionEnum(42));
-    assertEquals(80, fork.getHardForkRate());
-  }
-
-  @Test
-  public void pqAccountFeeRequiresVersion43() {
-    ForkBlockVersionEnum fork = ForkBlockVersionEnum.VERSION_4_8_3_PQ3;
-    assertEquals(43, ChainConstant.BLOCK_VERSION);
+    assertEquals(42, ChainConstant.BLOCK_VERSION);
     assertSame(fork, ForkBlockVersionEnum.getForkBlockVersionEnum(ChainConstant.BLOCK_VERSION));
     assertEquals(80, fork.getHardForkRate());
   }
