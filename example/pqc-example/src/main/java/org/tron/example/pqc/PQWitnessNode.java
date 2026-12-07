@@ -45,11 +45,7 @@ import org.tron.protos.Protocol.Permission.PermissionType;
  * Keypairs are derived from fixed seeds so PQClient can derive matching keys
  * without any out-of-band coordination.
  *
- * Usage:
- *   Terminal 1 — start this node:
- *     ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQWitnessNode
- *   Terminal 2 — broadcast a PQC transaction:
- *     ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQClient
+ * See {@link PQClient} for commands to produce 128f blocks and send a 128s transaction.
  */
 public class PQWitnessNode {
 
@@ -98,10 +94,7 @@ public class PQWitnessNode {
     // Active-scheme keypair drives block production; per-scheme user keypairs
     // populate the multi-key owner permission so transactions signed under any
     // supported transaction scheme verify against the same on-chain account.
-    if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(PQ_SCHEME)) {
-      throw new IllegalArgumentException("Unsupported block signing scheme: " + PQ_SCHEME);
-    }
-    PQSignature witnessKp = PQSchemeRegistry.fromSeed(PQ_SCHEME, WITNESS_SEED);
+    PQSignature witnessKp = deriveWitnessKey();
     Map<PQScheme, PQSignature> userKps = new EnumMap<>(PQScheme.class);
     for (PQScheme scheme : PQSchemeRegistry.TRANSACTION_SCHEMES) {
       userKps.put(scheme, PQSchemeRegistry.fromSeed(scheme, USER_SEEDS.get(scheme)));
@@ -172,6 +165,13 @@ public class PQWitnessNode {
     }));
 
     Thread.currentThread().join(); // block until Ctrl-C
+  }
+
+  static PQSignature deriveWitnessKey() {
+    if (!PQSchemeRegistry.BLOCK_SCHEMES.contains(PQ_SCHEME)) {
+      throw new IllegalArgumentException("Unsupported block signing scheme: " + PQ_SCHEME);
+    }
+    return PQSchemeRegistry.fromSeed(PQ_SCHEME, WITNESS_SEED);
   }
 
   /**

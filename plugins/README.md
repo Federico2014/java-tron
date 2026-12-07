@@ -301,24 +301,23 @@ Generate a new post-quantum key JSON file.
 **Generated file format:**
 
 ```json
-// ML_DSA_44
 {
-  "scheme": "ML_DSA_44",
-  "seed": "<64 hex chars>",
-  "privateKey": "<5120 hex chars>",
-  "publicKey": "<2624 hex chars>",
-  "address": "T..."
-}
-
-// FN_DSA_512
-{
-  "scheme": "FN_DSA_512",
+  "scheme": "SLH_DSA_SHA2_128S",
   "seed": "<96 hex chars>",
-  "privateKey": "<2560 hex chars>",
-  "publicKey": "<1792 hex chars>",
+  "privateKey": "<128 hex chars>",
+  "publicKey": "<64 hex chars>",
   "address": "T..."
 }
 ```
+
+Field lengths in hexadecimal characters:
+
+| `scheme` | `seed` | `privateKey` | `publicKey` |
+|---|---:|---:|---:|
+| `FN_DSA_512` | 96 | 2560 | 1792 |
+| `ML_DSA_44` | 64 | 5120 | 2624 |
+| `SLH_DSA_SHA2_128S` | 96 | 128 | 64 |
+| `SLH_DSA_SHA2_128F` | 96 | 128 | 64 |
 
 `privateKey` takes priority at load time; `seed` is retained as a backup field.
 

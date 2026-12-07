@@ -491,28 +491,34 @@ public class PQPrecompiledContracts {
    * {@code MAX_SIZE = 16}; energy is {@code cnt × 2400}.
    */
   public static class BatchValidateMlDsa44 extends FixedLengthBatchVerify {
+    private static final ExecutorService WORKERS = ExecutorServiceManager.newFixedThreadPool(
+        "pq-batch-validate-mldsa44", Runtime.getRuntime().availableProcessors() / 2 + 1);
+
     public BatchValidateMlDsa44() {
-      super(PQScheme.ML_DSA_44, MLDSA44_ENERGY_PER_SIGN);
+      super(PQScheme.ML_DSA_44, MLDSA44_ENERGY_PER_SIGN, WORKERS);
     }
   }
 
   public static class BatchValidateSlhDsaSha2128s extends FixedLengthBatchVerify {
+    private static final ExecutorService WORKERS = ExecutorServiceManager.newFixedThreadPool(
+        "pq-batch-validate-slhdsa128s", Runtime.getRuntime().availableProcessors() / 2 + 1);
+
     public BatchValidateSlhDsaSha2128s() {
-      super(PQScheme.SLH_DSA_SHA2_128S, SLHDSA_ENERGY_PER_SIGN);
+      super(PQScheme.SLH_DSA_SHA2_128S, SLHDSA_ENERGY_PER_SIGN, WORKERS);
     }
   }
 
   private abstract static class FixedLengthBatchVerify
       extends PrecompiledContracts.PrecompiledContract {
 
-    private static final ExecutorService workers = ExecutorServiceManager.newFixedThreadPool(
-        "pq-batch-validate-fixed", Runtime.getRuntime().availableProcessors() / 2 + 1);
     private final PQScheme scheme;
     private final int energyPerSign;
+    private final ExecutorService workers;
 
-    FixedLengthBatchVerify(PQScheme scheme, int energyPerSign) {
+    FixedLengthBatchVerify(PQScheme scheme, int energyPerSign, ExecutorService workers) {
       this.scheme = scheme;
       this.energyPerSign = energyPerSign;
+      this.workers = workers;
     }
 
     private static final int MAX_SIZE = 16;

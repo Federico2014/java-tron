@@ -25,20 +25,23 @@ import org.tron.protos.contract.BalanceContract.TransferContract;
 
 /**
  * Demo client that connects to {@link PQWitnessNode} and broadcasts a
- * PQ-signed transfer transaction. Scheme is selectable via {@code -Dpqc.tx.scheme}
- * (default FN_DSA_512, or 128s when the witness uses 128f).
+ * PQ-signed transfer transaction. Set {@code -Dpqc.tx.scheme} on the client JVM.
+ * If omitted, the client uses its own {@code pqc.scheme} setting (128f selects 128s).
+ * With neither property set, the client uses FN_DSA_512.
  *
  * The keypair is derived from the same fixed seed used by PQWitnessNode, so no
  * out-of-band key exchange is needed.
  *
- * Usage:
- *   Terminal 1 — start the witness node first:
- *     ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQWitnessNode
- *   Terminal 2 — broadcast a PQC transaction:
- *     ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQClient
+ * <p>Run each command in a separate terminal:
+ * <pre>
+ * JAVA_TOOL_OPTIONS=-Dpqc.scheme=SLH_DSA_SHA2_128F \
+ *   ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQWitnessNode
+ *
+ * JAVA_TOOL_OPTIONS=-Dpqc.tx.scheme=SLH_DSA_SHA2_128S \
+ *   ./gradlew :example:pqc-example:run -PmainClass=org.tron.example.pqc.PQClient
+ * </pre>
  *
  * Optional JVM args:
- *   -Dpqc.tx.scheme=SLH_DSA_SHA2_128S  (overrides the default transaction scheme)
  *   -Dpqc.host=localhost     (default: localhost)
  *   -Dpqc.port=50051         (default: 50051)
  */
