@@ -143,6 +143,7 @@ def configureTestTask = { Task t ->
     t.maxParallelForks = Math.max(1, Math.min(4, Runtime.runtime.availableProcessors()))
     t.systemProperty 'runPrecompileBenchmark',
             System.getProperty('runPrecompileBenchmark', 'false')
+    t.systemProperty 'runPqCapacityTest', System.getProperty('runPqCapacityTest', 'false')
     t.doFirst {
         t.forkEvery = 100
         // Fresh-JVM startup tests must use production resources, including logback.xml.

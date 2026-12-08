@@ -86,10 +86,12 @@ Rust build or `lean.pq.native.path` override is required, including for tests.
 single-witness node with explicitly driven DPoS slots. It registers an XMSS key
 and migrates a transaction account, produces successive XMSS blocks, and checks
 that the producer defers unproven transactions, then produces two consecutive
-blocks with 512 SPHINCS transfers each, one proof per block, and zero RAW
+blocks with 129 SPHINCS transfers each, one recursive proof per block, and zero RAW
 leanSPHINCS signatures. Both proofs are prepared before the first is consumed.
 All transfers are submitted through the wallet. It checks advertised block
-bytes, signatures, receipts and committed balances, and passes the default
-750 ms transaction-packing budget to the producer for the two full blocks.
+bytes, signatures, receipts and committed balances. Default CI does not use
+the packing deadline as a performance threshold on shared runners. Run
+`./gradlew -DrunPqCapacityTest=true :framework:test --tests '*PostQuantumBlockProductionTest'`
+to test 512 transfers per block with the default 750 ms packing budget.
 The test drives slots manually and does not simulate multi-node propagation
 or sustained throughput under continuous load.

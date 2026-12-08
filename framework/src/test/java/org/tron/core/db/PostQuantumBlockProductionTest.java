@@ -16,7 +16,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import org.bouncycastle.util.encoders.Hex;
 import org.ethereum.leanpq.SphincsSecretKey;
@@ -60,7 +62,10 @@ import org.tron.protos.contract.AccountContract.AccountPermissionUpdateContract;
 import org.tron.protos.contract.BalanceContract.TransferContract;
 
 public class PostQuantumBlockProductionTest extends BaseMethodTest {
-  private static final int TRANSFER_COUNT = PostQuantumBlockProof.MAX_HIGH_CAPACITY_CLAIMS;
+  private static final boolean FULL_CAPACITY = Boolean.getBoolean("runPqCapacityTest");
+  // One more than the direct aggregation batch size exercises recursive proving in CI.
+  private static final int TRANSFER_COUNT = FULL_CAPACITY
+      ? PostQuantumBlockProof.MAX_HIGH_CAPACITY_CLAIMS : PostQuantumBlockProof.MAX_CLAIMS + 1;
   private static final long INITIAL_BALANCE = 10_000_000_000L;
   private static final String SIGNER_DIRECTORY = "tron.pq.xmss.signerDirectory";
 
@@ -77,6 +82,7 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
   @Override
   protected void beforeContext() {
     Args.getInstance().minEffectiveConnection = 0;
+    Args.getInstance().pendingTransactionTimeout = TimeUnit.MINUTES.toMillis(10);
   }
 
   @Override
@@ -128,23 +134,24 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
       BlockCapsule beforeProof;
       synchronized (dbManager) {
         // Admit a full burst before the worker starts the first proof.
-        for (Transaction raw : rawTransfers) {
-          submit(raw);
-          submitted.add(new TransactionCapsule(raw).getTransactionId());
-        }
+        submitTransfers(rawTransfers.subList(0, TRANSFER_COUNT), submitted);
         beforeProof = produceNextBlock();
       }
       assertTrue("Unproven SPHINCS transactions must be deferred", beforeProof.getTransactions()
           .isEmpty());
       assertXmss(beforeProof, xmss.publicKey(), activationSlot + 1);
-      awaitBackgroundProof();
-      BlockCapsule produced = produceNextBlockWithinPackingBudget();
+      awaitBackgroundProof(false);
+      synchronized (dbManager) {
+        submitTransfers(rawTransfers.subList(TRANSFER_COUNT, rawTransfers.size()), submitted);
+      }
+      awaitBackgroundProof(true);
+      BlockCapsule produced = produceProofBlock();
       assertEquals(beforeProof.getBlockId(), produced.getParentBlockId());
       assertEquals(BLOCK_PRODUCED_INTERVAL, produced.getTimeStamp() - beforeProof.getTimeStamp());
       assertXmss(produced, xmss.publicKey(), activationSlot + 2);
       assertPackedAndCommitted(produced, submitted);
 
-      BlockCapsule next = produceNextBlockWithinPackingBudget();
+      BlockCapsule next = produceProofBlock();
       assertEquals(produced.getBlockId(), next.getParentBlockId());
       assertEquals(BLOCK_PRODUCED_INTERVAL, next.getTimeStamp() - produced.getTimeStamp());
       assertXmss(next, xmss.publicKey(), activationSlot + 3);
@@ -252,21 +259,39 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     assertTrue(result.getCode() + ": " + result.getMessage().toStringUtf8(), result.getResult());
   }
 
-  private void awaitBackgroundProof() throws InterruptedException {
+  private void submitTransfers(List<Transaction> transfers, Set<Sha256Hash> submitted) {
+    for (Transaction raw : transfers) {
+      submit(raw);
+      submitted.add(new TransactionCapsule(raw).getTransactionId());
+    }
+  }
+
+  private void awaitBackgroundProof(boolean next) throws InterruptedException {
+    String proofField = next ? "pqPreparedNext" : "pqPrepared";
     long start = System.nanoTime();
-    while (System.nanoTime() - start < TimeUnit.SECONDS.toNanos(60)) {
+    long waitNanos = TimeUnit.MINUTES.toNanos(FULL_CAPACITY ? 5 : 2);
+    while (System.nanoTime() - start < waitNanos) {
       synchronized (dbManager) {
-        if (ReflectUtils.getFieldObject(dbManager, "pqPreparedNext") != null) {
+        if (ReflectUtils.getFieldObject(dbManager, proofField) != null) {
           return;
         }
       }
       Thread.sleep(25);
     }
-    throw new AssertionError("The witness background worker did not prepare two proofs");
+    synchronized (dbManager) {
+      Map<?, ?> candidates = (Map<?, ?>) ReflectUtils.getFieldObject(dbManager, "pqCandidates");
+      Future<?> proving = (Future<?>) ReflectUtils.getFieldObject(dbManager, "pqProving");
+      boolean firstReady = ReflectUtils.getFieldObject(dbManager, "pqPrepared") != null;
+      String job = proving == null ? "none" : (proving.isDone() ? "done" : "active");
+      throw new AssertionError("Expected " + (next ? "second" : "first") + " background proof for "
+          + TRANSFER_COUNT + " transfers; first ready: " + firstReady + ", proving job: " + job
+          + ", remaining candidates: " + candidates.size());
+    }
   }
 
-  private BlockCapsule produceNextBlockWithinPackingBudget() {
-    return produceNextBlock(BLOCK_PRODUCED_INTERVAL / 2L * 50 / 100);
+  private BlockCapsule produceProofBlock() {
+    return FULL_CAPACITY ? produceNextBlock(BLOCK_PRODUCED_INTERVAL / 2L * 50 / 100)
+        : produceNextBlock();
   }
 
   private BlockCapsule produceNextBlock() {
@@ -309,8 +334,10 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     assertEquals(TRANSFER_COUNT, block.getTransactionsCount());
     assertTrue("The signed block must fit the existing 2 MB limit",
         block.getSerializedSize() <= BLOCK_SIZE);
-    assertTrue("The original signatures alone would exceed the block limit",
-        TRANSFER_COUNT * PostQuantum.SPHINCS_SIGNATURE_BYTES > BLOCK_SIZE);
+    if (FULL_CAPACITY) {
+      assertTrue("The original signatures alone would exceed the block limit",
+          TRANSFER_COUNT * PostQuantum.SPHINCS_SIGNATURE_BYTES > BLOCK_SIZE);
+    }
     assertFalse("Expected a proof, not RAW fallback", block.getPqProof().isEmpty());
     long covered = block.getTransactionsList().stream()
         .filter(PostQuantumTransactions::isAggregated).count();
@@ -322,8 +349,10 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     assertTrue(block.getPqProof().size() <= PostQuantumBlockProof.MAX_PROOF_BYTES);
     assertNotNull(PostQuantumBlockProof.verify(block,
         PostQuantumTransactions.HIGH_CAPACITY_STAGE, maxSigners, genesis));
-    assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(block,
-        PostQuantumTransactions.AGGREGATE_ONLY_STAGE, maxSigners, genesis));
+    if (FULL_CAPACITY) {
+      assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(block,
+          PostQuantumTransactions.AGGREGATE_ONLY_STAGE, maxSigners, genesis));
+    }
     assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(block,
         PostQuantumTransactions.XMSS_STAGE, maxSigners, genesis));
     Transaction raw = dbManager.getRawPostQuantumTransaction(

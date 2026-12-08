@@ -57,6 +57,34 @@ public class PostQuantumTransactionsTest {
   }
 
   @Test
+  public void blockChecksAggregateClaimLimitsBeforeVerifyingProof() {
+    assertAggregateClaimLimit(PostQuantumTransactions.AGGREGATE_STAGE, 128);
+    assertAggregateClaimLimit(PostQuantumTransactions.XMSS_STAGE, 128);
+    assertAggregateClaimLimit(PostQuantumTransactions.AGGREGATE_ONLY_STAGE, 300);
+    assertAggregateClaimLimit(PostQuantumTransactions.HIGH_CAPACITY_STAGE, 512);
+  }
+
+  private void assertAggregateClaimLimit(long stage, int limit) {
+    byte[] genesis = new byte[32];
+    Transaction raw = transaction(PUBLIC_KEY);
+    Block.Builder block = Block.newBuilder();
+    for (int i = 0; i <= limit; i++) {
+      Transaction tx = raw.toBuilder().clearPqSignatures()
+          .setRawData(raw.getRawData().toBuilder().setTimestamp(i)).build();
+      block.addTransactions(tx);
+    }
+    Block overLimit = block.build();
+    Block atLimit = block.removeTransactions(limit).build();
+    assertEquals("Duplicate or too many aggregate claims",
+        assertThrows(ValidateSignatureException.class,
+            () -> PostQuantumBlockProof.verify(overLimit, stage, 5, genesis)).getMessage());
+    // At the limit it must reach the proof check, which rejects the missing proof.
+    assertEquals("Invalid post-quantum block proof",
+        assertThrows(ValidateSignatureException.class,
+            () -> PostQuantumBlockProof.verify(atLimit, stage, 5, genesis)).getMessage());
+  }
+
+  @Test
   public void rejectsDuplicateClaimsAndPreventsLegacyWeightForPqKey() {
     Transaction raw = transaction(PUBLIC_KEY);
     Transaction duplicate = raw.toBuilder().setRawData(
