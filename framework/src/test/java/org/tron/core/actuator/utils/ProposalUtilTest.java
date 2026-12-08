@@ -15,6 +15,7 @@ import org.junit.Assert;
 import org.junit.BeforeClass;
 import org.junit.Test;
 import org.junit.function.ThrowingRunnable;
+import org.mockito.Mockito;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
 import org.tron.common.utils.ByteArray;
@@ -26,6 +27,7 @@ import org.tron.core.config.Parameter;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.config.args.Args;
 import org.tron.core.consensus.ProposalService;
+import org.tron.core.db2.ISession;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.core.utils.ProposalUtil;
@@ -1043,9 +1045,14 @@ public class ProposalUtilTest extends BaseTest {
   public void blockVersionCheck() {
     Assert.assertEquals(39, ForkBlockVersionEnum.VERSION_4_8_2_4.getValue());
     Assert.assertEquals(40, ForkBlockVersionEnum.VERSION_4_8_3.getValue());
-    Assert.assertEquals(41, Parameter.ChainConstant.BLOCK_VERSION);
-    Assert.assertEquals(Parameter.ChainConstant.BLOCK_VERSION,
-        ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
+    Assert.assertEquals(41, ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getValue());
+    Assert.assertSame(ForkBlockVersionEnum.VERSION_4_8_3_PQ1,
+        ForkBlockVersionEnum.getForkBlockVersionEnum(41));
+    Assert.assertEquals(42, Parameter.ChainConstant.BLOCK_VERSION);
+    Assert.assertSame(ForkBlockVersionEnum.VERSION_4_8_3_PQ2,
+        ForkBlockVersionEnum.getForkBlockVersionEnum(Parameter.ChainConstant.BLOCK_VERSION));
+    Assert.assertEquals(42, ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getValue());
+    Assert.assertEquals(80, ForkBlockVersionEnum.VERSION_4_8_3_PQ2.getHardForkRate());
     Assert.assertEquals(80, ForkBlockVersionEnum.VERSION_4_8_3_PQ1.getHardForkRate());
     Assert.assertEquals(1000L, ProposalType.ALLOW_FN_DSA_512.getCode());
     Assert.assertEquals(1001L, ProposalType.ALLOW_ML_DSA_44.getCode());
@@ -1111,6 +1118,34 @@ public class ProposalUtilTest extends BaseTest {
       Assert.fail("Should pass when toggling 1 -> 0: " + e.getMessage());
     }
     dynamicPropertiesStore.saveAllowFnDsa512(0L);
+  }
+
+  @Test
+  public void pqNewAccountFeeUsesSharedForkAndIndependentProposal() throws Exception {
+    ForkController fork = Mockito.mock(ForkController.class);
+    long code = ProposalType.ALLOW_PQ_NEW_ACCOUNT_FEE.getCode();
+    assertEquals(1003L, code);
+    assertEquals(0L, dynamicPropertiesStore.getAllowPqNewAccountFee());
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ1)).thenReturn(true);
+    ThrowingRunnable enable = () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
+    assertThrows(ContractValidateException.class, enable);
+    Mockito.when(fork.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)).thenReturn(true);
+    ThrowingRunnable disable = () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 0);
+    assertEquals("This value[ALLOW_PQ_NEW_ACCOUNT_FEE] is only allowed to be 1",
+        assertThrows(ContractValidateException.class, disable).getMessage());
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(dynamicPropertiesStore, fork, code, 2));
+    ProposalUtil.validator(dynamicPropertiesStore, fork, code, 1);
+    long mlDsa = dynamicPropertiesStore.getAllowMlDsa44();
+    try (ISession session = dbManager.getRevokingStore().buildSession(true)) {
+      Assert.assertTrue(ProposalService.process(dbManager, new ProposalCapsule(
+          Protocol.Proposal.newBuilder().putParameters(code, 1L).build())));
+      assertEquals(1L, dynamicPropertiesStore.getAllowPqNewAccountFee());
+      assertThrows(ContractValidateException.class, enable);
+      assertThrows(ContractValidateException.class, disable);
+      assertEquals(mlDsa, dynamicPropertiesStore.getAllowMlDsa44());
+    }
+    assertEquals(0L, dynamicPropertiesStore.getAllowPqNewAccountFee());
   }
 
   @Test

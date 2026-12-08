@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
 import org.tron.common.crypto.pqc.PQSchemeRegistry;
+import org.tron.common.math.StrictMathWrapper;
 import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.Commons;
 import org.tron.common.utils.StringUtil;
@@ -160,7 +161,9 @@ public class BandwidthProcessor extends ResourceProcessor {
                 trx.getTransactionId(), createAccountBytesSize, maxCreateAccountTxSize));
           }
         }
-        consumeForCreateNewAccount(accountCapsule, bytesSize, now, trace);
+        boolean usePqFee = trx.getInstance().getPqAuthSigCount() > 0
+            && dynamicPropertiesStore.getAllowPqNewAccountFee() == 1;
+        consumeForCreateNewAccount(accountCapsule, bytesSize, now, trace, usePqFee);
         continue;
       }
 
@@ -202,27 +205,44 @@ public class BandwidthProcessor extends ResourceProcessor {
   }
 
   private void consumeForCreateNewAccount(AccountCapsule accountCapsule, long bytes,
-      long now, TransactionTrace trace)
+      long now, TransactionTrace trace, boolean usePqFee)
       throws AccountResourceInsufficientException {
-    boolean ret = consumeBandwidthForCreateNewAccount(accountCapsule, bytes, now, trace);
+    long rate = dynamicPropertiesStore.getCreateNewAccountBandwidthRate();
+    long netCost = usePqFee ? checkedNewAccountCost(bytes, rate) : bytes * rate;
+    if (useNewAccountBandwidth(accountCapsule, netCost, now, trace)) {
+      return;
+    }
 
-    if (!ret) {
-      ret = consumeFeeForCreateNewAccount(accountCapsule, trace);
-      if (!ret) {
-        throw new AccountResourceInsufficientException(String.format(
-            "account [%s] has insufficient bandwidth[%d] and balance[%d] to create new account",
-            StringUtil.encode58Check(accountCapsule.createDbKey()), bytes,
-            chainBaseManager.getDynamicPropertiesStore().getCreateAccountFee()));
-      }
+    long fee = dynamicPropertiesStore.getCreateAccountFee();
+    if (usePqFee) {
+      fee = StrictMathWrapper.max(fee,
+          checkedNewAccountCost(bytes, dynamicPropertiesStore.getTransactionFee()));
+    }
+    if (!consumeFeeForCreateNewAccount(accountCapsule, fee, trace)) {
+      throw new AccountResourceInsufficientException(String.format(
+          "account [%s] has insufficient bandwidth[%d] and balance[%d] to create new account",
+          StringUtil.encode58Check(accountCapsule.createDbKey()), bytes, fee));
+    }
+  }
+
+  private static long checkedNewAccountCost(long bytes, long rate)
+      throws AccountResourceInsufficientException {
+    try {
+      return StrictMathWrapper.multiplyExact(bytes, rate);
+    } catch (ArithmeticException e) {
+      throw new AccountResourceInsufficientException(
+          "PQ new account resource cost exceeds long range");
     }
   }
 
   public boolean consumeBandwidthForCreateNewAccount(AccountCapsule accountCapsule, long bytes,
       long now, TransactionTrace trace) {
+    long netCost = bytes * dynamicPropertiesStore.getCreateNewAccountBandwidthRate();
+    return useNewAccountBandwidth(accountCapsule, netCost, now, trace);
+  }
 
-    long createNewAccountBandwidthRatio = chainBaseManager.getDynamicPropertiesStore()
-        .getCreateNewAccountBandwidthRate();
-
+  private boolean useNewAccountBandwidth(AccountCapsule accountCapsule, long netCost,
+      long now, TransactionTrace trace) {
     long netUsage = accountCapsule.getNetUsage();
     long latestConsumeTime = accountCapsule.getLatestConsumeTime();
     long netLimit = calculateGlobalNetLimit(accountCapsule);
@@ -234,7 +254,6 @@ public class BandwidthProcessor extends ResourceProcessor {
       newNetUsage = recovery(accountCapsule, BANDWIDTH, netUsage, latestConsumeTime, now);
     }
 
-    long netCost = bytes * createNewAccountBandwidthRatio;
     if (netCost <= (netLimit - newNetUsage)) {
       long latestOperationTime = chainBaseManager.getHeadBlockTimeStamp();
       if (!dynamicPropertiesStore.supportUnfreezeDelay()) {
@@ -258,7 +277,12 @@ public class BandwidthProcessor extends ResourceProcessor {
 
   public boolean consumeFeeForCreateNewAccount(AccountCapsule accountCapsule,
       TransactionTrace trace) {
-    long fee = chainBaseManager.getDynamicPropertiesStore().getCreateAccountFee();
+    return consumeFeeForCreateNewAccount(accountCapsule,
+        dynamicPropertiesStore.getCreateAccountFee(), trace);
+  }
+
+  private boolean consumeFeeForCreateNewAccount(AccountCapsule accountCapsule, long fee,
+      TransactionTrace trace) {
     if (consumeFeeForNewAccount(accountCapsule, fee)) {
       trace.setNetBillForCreateNewAccount(0, fee);
       chainBaseManager.getDynamicPropertiesStore().addTotalCreateAccountCost(fee);
