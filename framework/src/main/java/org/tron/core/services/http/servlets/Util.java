@@ -206,6 +206,9 @@ public class Util {
       jsonObject.put("transactions",
           printTransactionListToJSON(blockCapsule.getTransactions(), selfType));
     }
+    if (!block.getPqProof().isEmpty()) {
+      jsonObject.put("pq_proof", JsonFormat.escapeBytes(block.getPqProof()));
+    }
     return jsonObject;
   }
 

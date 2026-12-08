@@ -321,7 +321,10 @@ public class Manager {
           TransactionCapsule tx = null;
           try {
             synchronized (this) {
-              preparePendingPqProof();
+              if (!pqCandidates.isEmpty() || pqProving != null || pqPrepared != null
+                  || pqPreparedNext != null) {
+                preparePendingPqProof();
+              }
               tx = getRePushTransactions().peek();
               if (tx != null) {
                 pushTransactionQueue.add(tx);

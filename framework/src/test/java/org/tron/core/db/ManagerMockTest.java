@@ -126,6 +126,8 @@ public class ManagerMockTest {
       });
 
       when(chainBaseManagerMock.getBalanceTraceStore()).thenReturn(balanceTraceStoreMock);
+      when(chainBaseManagerMock.getGenesisBlockId())
+          .thenReturn(new BlockCapsule.BlockId(Sha256Hash.ZERO_HASH, 0));
       when(chainBaseManagerMock.getAccountStore()).thenReturn(mock(AccountStore.class));
       when(chainBaseManagerMock.getDynamicPropertiesStore())
           .thenReturn(mock(DynamicPropertiesStore.class));
@@ -616,6 +618,8 @@ public class ManagerMockTest {
     when(cbm.getDynamicPropertiesStore()).thenReturn(dps);
     when(cbm.getAccountStore()).thenReturn(accountStore);
     when(dps.getLatestBlockHeaderHash()).thenReturn(sharedHash);
+    when(cbm.getGenesisBlock()).thenReturn(ancestor);
+    when(cbm.getGenesisBlockId()).thenReturn(ancestor.getBlockId());
     setField(dbManager, "chainBaseManager", cbm);
 
     // revokingStore.buildSession() returns a no-op ISession.
@@ -639,8 +643,8 @@ public class ManagerMockTest {
     when(badBlock.getBlockId()).thenReturn(badBlockId);
     when(badBlock.getParentHash()).thenReturn(sharedHash);
     when(badBlock.getNum()).thenReturn(100L);
-    when(badBlock.validateSignature(any(DynamicPropertiesStore.class),
-        any(AccountStore.class))).thenReturn(false);
+    when(badBlock.validateSignature(eq(dps), eq(accountStore), eq(sharedHash.getBytes()),
+        eq(ancestor.getTimeStamp()))).thenReturn(false);
 
     BlockCapsule oldBlock = new BlockCapsule(100, sharedHash, 1, ByteString.EMPTY);
     KhaosDatabase.KhaosBlock oldKhaosBlock = new KhaosDatabase.KhaosBlock(oldBlock);
@@ -665,7 +669,8 @@ public class ManagerMockTest {
     Assert.assertSame(restoreFailure, thrown.getCause());
     Assert.assertEquals(1, restoreFailure.getSuppressed().length);
     Assert.assertTrue(restoreFailure.getSuppressed()[0] instanceof ValidateSignatureException);
-    verify(badBlock).validateSignature(dps, accountStore);
+    verify(badBlock).validateSignature(dps, accountStore, sharedHash.getBytes(),
+        ancestor.getTimeStamp());
     verify(badBlock, never()).setSwitch(true);
     verify(khaosDb).removeBlk(badBlockId);
     verify(consensus, never()).validBlock(badBlock);
@@ -690,6 +695,8 @@ public class ManagerMockTest {
     when(cbm.getDynamicPropertiesStore()).thenReturn(dps);
     when(cbm.getAccountStore()).thenReturn(accountStore);
     when(dps.getLatestBlockHeaderHash()).thenReturn(sharedHash);
+    when(cbm.getGenesisBlock()).thenReturn(ancestor);
+    when(cbm.getGenesisBlockId()).thenReturn(ancestor.getBlockId());
     setField(dbManager, "chainBaseManager", cbm);
 
     RevokingDatabase revokingStore = mock(RevokingDatabase.class);
@@ -708,8 +715,8 @@ public class ManagerMockTest {
     when(goodBlock.getBlockId()).thenReturn(goodBlockId);
     when(goodBlock.getParentHash()).thenReturn(sharedHash);
     when(goodBlock.getNum()).thenReturn(100L);
-    when(goodBlock.validateSignature(any(DynamicPropertiesStore.class),
-        any(AccountStore.class))).thenReturn(true);
+    when(goodBlock.validateSignature(eq(dps), eq(accountStore), eq(sharedHash.getBytes()),
+        eq(ancestor.getTimeStamp()))).thenReturn(true);
     // setSwitch returns self for chained call from applyBlock argument expression.
     when(goodBlock.setSwitch(true)).thenReturn(goodBlock);
 
@@ -739,7 +746,8 @@ public class ManagerMockTest {
     Assert.assertSame(restoreFailure, thrown.getCause());
     Assert.assertArrayEquals(new Throwable[]{applyFailure}, restoreFailure.getSuppressed());
 
-    verify(goodBlock).validateSignature(dps, accountStore);
+    verify(goodBlock).validateSignature(dps, accountStore, sharedHash.getBytes(),
+        ancestor.getTimeStamp());
     verify(goodBlock).setSwitch(true);
     verify(consensus).validBlock(goodBlock);
     verify(consensus).validBlock(oldBlock);

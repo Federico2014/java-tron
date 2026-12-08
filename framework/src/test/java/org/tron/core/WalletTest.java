@@ -1157,19 +1157,30 @@ public class WalletTest extends BaseTest {
 
   @Test
   public void testGetChainParameters() {
-    Protocol.ChainParameters params = wallet.getChainParameters();
-    //getTotalEnergyAverageUsage & getTotalEnergyCurrentLimit have not ProposalType.
-    Assert.assertEquals(ProposalType.values().length + 2, params.getChainParameterCount());
+    long originalStage = dbManager.getDynamicPropertiesStore().getPostQuantumStage();
+    try {
+      dbManager.getDynamicPropertiesStore().savePostQuantumStage(0);
+      Protocol.ChainParameters params = wallet.getChainParameters();
+      // Two extra energy metrics; the post-quantum stage is omitted until enabled.
+      Assert.assertEquals(ProposalType.values().length + 1, params.getChainParameterCount());
+      Assert.assertFalse(params.getChainParameterList().stream()
+          .anyMatch(parameter -> "getPostQuantumStage".equals(parameter.getKey())));
+
+      dbManager.getDynamicPropertiesStore().savePostQuantumStage(1);
+      params = wallet.getChainParameters();
+      Assert.assertEquals(ProposalType.values().length + 2, params.getChainParameterCount());
+      Assert.assertEquals(1L, params.getChainParameterList().stream()
+          .filter(parameter -> "getPostQuantumStage".equals(parameter.getKey()))
+          .findFirst().orElseThrow(AssertionError::new).getValue());
+    } finally {
+      dbManager.getDynamicPropertiesStore().savePostQuantumStage(originalStage);
+    }
   }
 
   @Test
   public void testGetCloseExchangeChainParameter() {
-    Protocol.ChainParameters params = wallet.getChainParameters();
-    // CLOSE_EXCHANGE adds one ProposalType and one chain parameter, keeping the +2 invariant.
-    Assert.assertEquals(ProposalType.values().length + 2, params.getChainParameterCount());
-
     dbManager.getDynamicPropertiesStore().saveCloseExchange(2);
-    params = wallet.getChainParameters();
+    Protocol.ChainParameters params = wallet.getChainParameters();
     Protocol.ChainParameters.ChainParameter closeExchange = params.getChainParameterList()
         .stream()
         .filter(parameter -> "getCloseExchange".equals(parameter.getKey()))
