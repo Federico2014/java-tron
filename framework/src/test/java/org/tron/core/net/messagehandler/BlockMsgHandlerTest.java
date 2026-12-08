@@ -592,8 +592,14 @@ public class BlockMsgHandlerTest extends BaseTest {
     DynamicPropertiesStore properties = Mockito.mock(DynamicPropertiesStore.class);
     Mockito.when(properties.allowStrictEcdsaValidation()).thenReturn(strict);
     Manager manager = Mockito.mock(Manager.class);
+    AccountStore accounts = Mockito.mock(AccountStore.class);
     Mockito.when(manager.getDynamicPropertiesStore()).thenReturn(properties);
-    Mockito.when(manager.getAccountStore()).thenReturn(Mockito.mock(AccountStore.class));
+    Mockito.when(manager.getAccountStore()).thenReturn(accounts);
+    Mockito.when(manager.validateBlockSignature(any(BlockCapsule.class)))
+        .thenAnswer(invocation -> {
+          BlockCapsule block = invocation.getArgument(0);
+          return block.validateSignature(properties, accounts);
+        });
     WitnessScheduleStore schedule = Mockito.mock(WitnessScheduleStore.class);
     Mockito.when(schedule.getActiveWitnesses()).thenReturn(Collections.singletonList(witness));
     TronNetDelegate delegate = Mockito.spy(new TronNetDelegate());

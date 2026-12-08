@@ -92,7 +92,9 @@ subprojects {
     }
 
     repositories {
-        mavenLocal()
+        mavenLocal {
+            content { excludeModule 'com.github.Federico2014', 'lean-pq-bindings' }
+        }
         mavenCentral()
         maven { url 'https://repo.spring.io/plugins-release' }
         maven { url 'https://jitpack.io' }

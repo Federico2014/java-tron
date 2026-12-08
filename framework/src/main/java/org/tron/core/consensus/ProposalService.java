@@ -2,6 +2,8 @@ package org.tron.core.consensus;
 
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.tron.core.capsule.PostQuantumTransactions;
+import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.db.HistoryBlockHashUtil;
@@ -438,6 +440,27 @@ public class ProposalService extends ProposalUtil {
         case ALLOW_TVM_RESOURCE_OPTIMIZATION: {
           manager.getDynamicPropertiesStore()
               .saveAllowTvmResourceOptimization(entry.getValue());
+          break;
+        }
+        case POST_QUANTUM_STAGE: {
+          long requested = entry.getValue();
+          if (manager.getChainBaseManager().getForkController()
+                  .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)
+              && manager.getDynamicPropertiesStore().getAllowMultiSign() == 1
+              && requested == manager.getDynamicPropertiesStore().getPostQuantumStage() + 1
+              && requested <= PostQuantumTransactions.HIGH_CAPACITY_STAGE
+              && (requested != PostQuantumTransactions.AGGREGATE_ONLY_STAGE
+                  || manager.getChainBaseManager().getForkController()
+                      .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_AGGREGATE_ONLY))
+              && (requested != PostQuantumTransactions.HIGH_CAPACITY_STAGE
+                  || manager.getChainBaseManager().getForkController()
+                      .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_HIGH_CAPACITY))
+              && (requested != PostQuantumTransactions.XMSS_STAGE
+                  || PostQuantumWitness.allActiveWitnessesReady(manager.getChainBaseManager()))) {
+            manager.getDynamicPropertiesStore().savePostQuantumStage(requested);
+          } else {
+            find = false;
+          }
           break;
         }
         default:

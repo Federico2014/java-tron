@@ -225,7 +225,7 @@ public class TronNetDelegateTest {
 
   @Test
   public void testValidAdvBlockChecksSignatureAfterWitnessActivity() throws Exception {
-    TronNetDelegate delegate = Mockito.spy(new TronNetDelegate());
+    TronNetDelegate delegate = signatureDelegate();
     WitnessScheduleStore schedule = mock(WitnessScheduleStore.class);
     setField(delegate, "witnessScheduleStore", schedule);
     Mockito.when(schedule.getActiveWitnesses()).thenReturn(Collections.emptyList());
@@ -270,7 +270,7 @@ public class TronNetDelegateTest {
 
   @Test
   public void testValidAdvBlockAcceptsActiveWitnessWithoutChangingHistory() throws Exception {
-    TronNetDelegate delegate = Mockito.spy(new TronNetDelegate());
+    TronNetDelegate delegate = signatureDelegate();
     WitnessScheduleStore schedule = mock(WitnessScheduleStore.class);
     setField(delegate, "witnessScheduleStore", schedule);
     BlockCapsule block = new BlockCapsule(1, Sha256Hash.ZERO_HASH, 0,
@@ -481,9 +481,12 @@ public class TronNetDelegateTest {
 
   private TronNetDelegate signatureDelegate() throws Exception {
     Manager manager = mock(Manager.class);
-    Mockito.when(manager.getDynamicPropertiesStore())
-        .thenReturn(mock(DynamicPropertiesStore.class));
-    Mockito.when(manager.getAccountStore()).thenReturn(mock(AccountStore.class));
+    DynamicPropertiesStore properties = mock(DynamicPropertiesStore.class);
+    AccountStore accounts = mock(AccountStore.class);
+    Mockito.when(manager.validateBlockSignature(Mockito.any())).thenAnswer(invocation -> {
+      BlockCapsule block = invocation.getArgument(0);
+      return block.validateSignature(properties, accounts);
+    });
     TronNetDelegate delegate = Mockito.spy(new TronNetDelegate());
     setField(delegate, "dbManager", manager);
     return delegate;

@@ -3,6 +3,7 @@ package org.tron.core.services;
 import static org.tron.core.Constant.MAX_PROPOSAL_EXPIRE_TIME;
 import static org.tron.core.utils.ProposalUtil.ProposalType.CONSENSUS_LOGIC_OPTIMIZATION;
 import static org.tron.core.utils.ProposalUtil.ProposalType.ENERGY_FEE;
+import static org.tron.core.utils.ProposalUtil.ProposalType.POST_QUANTUM_STAGE;
 import static org.tron.core.utils.ProposalUtil.ProposalType.PROPOSAL_EXPIRE_TIME;
 import static org.tron.core.utils.ProposalUtil.ProposalType.TRANSACTION_FEE;
 import static org.tron.core.utils.ProposalUtil.ProposalType.WITNESS_127_PAY_PER_BLOCK;
@@ -62,6 +63,9 @@ public class ProposalServiceTest extends BaseTest {
     Assert.assertFalse(result);
     //
     for (ProposalType proposalType : ProposalType.values()) {
+      if (proposalType == POST_QUANTUM_STAGE) {
+        continue;
+      }
       if (proposalType == WITNESS_127_PAY_PER_BLOCK) {
         proposal = Proposal.newBuilder().putParameters(proposalType.getCode(), 16160).build();
       } else {
@@ -70,6 +74,25 @@ public class ProposalServiceTest extends BaseTest {
       proposalCapsule = new ProposalCapsule(proposal);
       result = ProposalService.process(dbManager, proposalCapsule);
       Assert.assertTrue(result);
+    }
+  }
+
+  @Test
+  public void testPostQuantumActivationRequiresFork() {
+    DynamicPropertiesStore properties = dbManager.getDynamicPropertiesStore();
+    long previousMultiSign = properties.getAllowMultiSign();
+    long previousTime = properties.getLatestBlockHeaderTimestamp();
+    try {
+      properties.saveAllowMultiSign(1);
+      properties.saveLatestBlockHeaderTimestamp(0);
+      Proposal proposal = Proposal.newBuilder().putParameters(POST_QUANTUM_STAGE.getCode(), 1)
+          .build();
+      long previousStage = properties.getPostQuantumStage();
+      Assert.assertFalse(ProposalService.process(dbManager, new ProposalCapsule(proposal)));
+      Assert.assertEquals(previousStage, properties.getPostQuantumStage());
+    } finally {
+      properties.saveAllowMultiSign(previousMultiSign);
+      properties.saveLatestBlockHeaderTimestamp(previousTime);
     }
   }
 

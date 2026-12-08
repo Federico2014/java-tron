@@ -46,4 +46,6 @@ message AccountPermissionUpdateContract {
   Permission owner = 2; //Empty is invalidate
   Permission witness = 3; //Can be empty
   repeated Permission actives = 4; //Empty is invalidate
+  PqWitnessKey pq_witness_key = 5;
+  bytes pq_witness_possession = 6;
 }

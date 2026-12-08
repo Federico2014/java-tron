@@ -156,6 +156,7 @@ import org.tron.core.capsule.MarketAccountOrderCapsule;
 import org.tron.core.capsule.MarketOrderCapsule;
 import org.tron.core.capsule.MarketOrderIdListCapsule;
 import org.tron.core.capsule.PedersenHashCapsule;
+import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.capsule.TransactionInfoCapsule;
@@ -519,6 +520,11 @@ public class Wallet {
     trx.setTime(System.currentTimeMillis());
     Sha256Hash txID = trx.getTransactionId();
     try {
+      if (PostQuantumTransactions.hasFields(signedTransaction)) {
+        DynamicPropertiesStore properties = chainBaseManager.getDynamicPropertiesStore();
+        PostQuantumTransactions.validateShape(signedTransaction, properties.getPostQuantumStage(),
+            properties.getTotalSignNum(), false);
+      }
       for (ByteString sig : signedTransaction.getSignatureList()) {
         if (!SignUtils.isValidLength(sig.size())) {
           Metrics.counterInc(MetricKeys.Counter.TX_REJECT, 1,
@@ -730,7 +736,13 @@ public class Wallet {
           }
         }
         tswBuilder.setPermission(permission);
-        if (trx.getSignatureCount() > 0) {
+        if (PostQuantumTransactions.hasFields(trx)) {
+          List<ByteString> approved = new ArrayList<>();
+          long weight = PostQuantumTransactions.rawWeight(new TransactionCapsule(trx), permission,
+              chainBaseManager.getGenesisBlockId().getBytes(),
+              chainBaseManager.getDynamicPropertiesStore(), approved);
+          tswBuilder.addAllApprovedList(approved).setCurrentWeight(weight);
+        } else if (trx.getSignatureCount() > 0) {
           List<ByteString> approveList = new ArrayList<>();
           long currentWeight = TransactionCapsule.checkWeight(permission, trx.getSignatureList(),
               Sha256Hash.hash(trx.getRawData().toByteArray()), approveList, true);
@@ -742,7 +754,7 @@ public class Wallet {
         } else {
           resultBuilder.setCode(TransactionSignWeight.Result.response_code.NOT_ENOUGH_PERMISSION);
         }
-      } catch (SignatureFormatException signEx) {
+      } catch (SignatureFormatException | ValidateSignatureException signEx) {
         resultBuilder.setCode(TransactionSignWeight.Result.response_code.SIGNATURE_FORMAT_ERROR);
         resultBuilder.setMessage(signEx.getMessage());
       } catch (SignatureException signEx) {
@@ -823,7 +835,13 @@ public class Wallet {
           }
         }
 
-        if (trx.getSignatureCount() > 0) {
+        if (PostQuantumTransactions.hasFields(trx)) {
+          List<ByteString> approved = new ArrayList<>();
+          PostQuantumTransactions.rawWeight(new TransactionCapsule(trx), permission,
+              chainBaseManager.getGenesisBlockId().getBytes(),
+              chainBaseManager.getDynamicPropertiesStore(), approved);
+          tswBuilder.addAllApprovedList(approved);
+        } else if (trx.getSignatureCount() > 0) {
           List<ByteString> approveList = new ArrayList<>();
           byte[] hash = Sha256Hash.hash(trx.getRawData().toByteArray());
           TransactionCapsule.checkWeight(permission, trx.getSignatureList(), hash,
@@ -831,7 +849,7 @@ public class Wallet {
           tswBuilder.addAllApprovedList(approveList);
         }
         resultBuilder.setCode(TransactionApprovedList.Result.response_code.SUCCESS);
-      } catch (SignatureFormatException signEx) {
+      } catch (SignatureFormatException | ValidateSignatureException signEx) {
         resultBuilder.setCode(TransactionApprovedList.Result.response_code.SIGNATURE_FORMAT_ERROR);
         resultBuilder.setMessage(signEx.getMessage());
       } catch (SignatureException signEx) {
@@ -1711,6 +1729,13 @@ public class Wallet {
         .setKey("getAllowTvmResourceOptimization")
         .setValue(dbManager.getDynamicPropertiesStore().getAllowTvmResourceOptimization())
         .build());
+
+    if (dbManager.getDynamicPropertiesStore().getPostQuantumStage() > 0) {
+      builder.addChainParameter(Protocol.ChainParameters.ChainParameter.newBuilder()
+          .setKey("getPostQuantumStage")
+          .setValue(dbManager.getDynamicPropertiesStore().getPostQuantumStage())
+          .build());
+    }
 
     return builder.build();
   }

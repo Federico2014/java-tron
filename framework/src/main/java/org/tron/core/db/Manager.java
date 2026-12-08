@@ -13,7 +13,10 @@ import com.google.common.cache.CacheBuilder;
 import com.google.common.collect.Lists;
 import com.google.common.primitives.Longs;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.CodedOutputStream;
 import io.prometheus.client.Histogram;
+import java.io.IOException;
+import java.nio.file.Paths;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
@@ -24,6 +27,8 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
@@ -56,6 +61,8 @@ import org.tron.api.GrpcAPI.TransactionInfoList;
 import org.tron.common.args.GenesisBlock;
 import org.tron.common.bloom.Bloom;
 import org.tron.common.cron.CronExpression;
+import org.tron.common.crypto.JournaledXmssSigner;
+import org.tron.common.crypto.PostQuantum;
 import org.tron.common.crypto.SignUtils;
 import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.exit.ExitManager;
@@ -99,6 +106,9 @@ import org.tron.core.capsule.BlockBalanceTraceCapsule;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.BlockCapsule.BlockId;
 import org.tron.core.capsule.BytesCapsule;
+import org.tron.core.capsule.PostQuantumBlockProof;
+import org.tron.core.capsule.PostQuantumTransactions;
+import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.capsule.TransactionInfoCapsule;
 import org.tron.core.capsule.TransactionRetCapsule;
@@ -175,7 +185,9 @@ import org.tron.core.store.WitnessStore;
 import org.tron.core.utils.TransactionRegister;
 import org.tron.protos.Protocol;
 import org.tron.protos.Protocol.AccountType;
+import org.tron.protos.Protocol.Block;
 import org.tron.protos.Protocol.Permission;
+import org.tron.protos.Protocol.PqWitnessKey;
 import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.Protocol.Transaction.Contract;
 import org.tron.protos.Protocol.TransactionInfo;
@@ -190,6 +202,8 @@ public class Manager {
   private static final String SAVE_BLOCK = "Save block: {}";
   private static final int SLEEP_TIME_OUT = 50;
   private static final int TX_ID_CACHE_SIZE = 100_000;
+  private static final int MIN_PQ_PROVING_CLAIMS = 8;
+  private static final int PQ_AGGREGATE_BLOCK_OVERHEAD = 4 * 1024;
   private static final int SLEEP_FOR_WAIT_LOCK = 10;
   private static final int NO_BLOCK_WAITING_LOCK = 0;
   private static final int AUTO_STOP_PREVIEW_COUNT = 3;
@@ -227,6 +241,19 @@ public class Manager {
   @Setter
   private MerkleContainer merkleContainer;
   private ExecutorService validateSignService;
+  private ExecutorService pqProver;
+  private Future<PostQuantumBlockProof.Prepared> pqProving;
+  private final Set<Transaction.raw> pqProvingTransactions = new HashSet<>();
+  private boolean pqProvingStale;
+  private PostQuantumBlockProof.Prepared pqPrepared;
+  private PostQuantumBlockProof.Prepared pqPreparedNext;
+  private final Map<Sha256Hash, Transaction> pqCandidates = new LinkedHashMap<>();
+  private JournaledXmssSigner pqSigner;
+  private ByteString pqSignerKey;
+  private final Cache<Sha256Hash, Transaction> pqRawTransactions = CacheBuilder.newBuilder()
+      .maximumWeight(32L * 1024 * 1024)
+      .weigher((Sha256Hash id, Transaction tx) -> tx.getSerializedSize())
+      .expireAfterWrite(30, TimeUnit.MINUTES).build();
   private String validateSignName = "validate-sign";
   private boolean isRunRePushThread = true;
   private boolean isRunTriggerCapsuleProcessThread = true;
@@ -294,6 +321,7 @@ public class Manager {
           TransactionCapsule tx = null;
           try {
             synchronized (this) {
+              preparePendingPqProof();
               tx = getRePushTransactions().peek();
               if (tx != null) {
                 pushTransactionQueue.add(tx);
@@ -833,7 +861,8 @@ public class Manager {
     if (optimizeTxs) {
       transactionCapsule.removeRedundantRet();
       long generalBytesSize =
-          transactionCapsule.getInstance().toBuilder().clearRet().build().getSerializedSize()
+          PostQuantumTransactions.logicalSize(
+              transactionCapsule.getInstance().toBuilder().clearRet().build())
               + Constant.MAX_RESULT_SIZE_IN_TX + Constant.MAX_RESULT_SIZE_IN_TX;
       if (generalBytesSize > TRANSACTION_MAX_BYTE_SIZE) {
         throw new TooBigTransactionException(String.format(
@@ -915,11 +944,8 @@ public class Manager {
     Metrics.gaugeInc(MetricKeys.Gauge.MANAGER_QUEUE, 1,
         MetricLabels.Gauge.QUEUE_QUEUED);
     try {
-      if (!trx.validateSignature(chainBaseManager.getAccountStore(),
-          chainBaseManager.getDynamicPropertiesStore())) {
-        throw new ValidateSignatureException(String.format("trans sig validate failed, id: %s",
-            trx.getTransactionId()));
-      }
+      PostQuantumTransactions.validate(trx, getAccountStore(), getDynamicPropertiesStore(),
+          chainBaseManager.getGenesisBlockId().getBytes(), null);
 
       synchronized (transactionLock) {
         while (true) {
@@ -954,6 +980,10 @@ public class Manager {
 
           try (ISession tmpSession = revokingStore.buildSession()) {
             processTransaction(trx, null);
+            if (PostQuantumTransactions.hasFields(trx.getInstance())) {
+              pqRawTransactions.put(trx.getTransactionId(), trx.getInstance());
+              queuePqProofCandidate(trx);
+            }
             trx.setTrxTrace(null);
             pendingTransactions.add(trx);
             Metrics.gaugeInc(MetricKeys.Gauge.MANAGER_QUEUE, 1,
@@ -976,7 +1006,7 @@ public class Manager {
 
   public void consumeMultiSignFee(TransactionCapsule trx, TransactionTrace trace)
       throws AccountResourceInsufficientException {
-    if (trx.getInstance().getSignatureCount() > 1) {
+    if (PostQuantumTransactions.signatureCount(trx.getInstance()) > 1) {
       long fee = getDynamicPropertiesStore().getMultiSignFee();
       boolean disableJavaLangMath = getDynamicPropertiesStore().disableJavaLangMath();
       List<Contract> contracts = trx.getInstance().getRawData().getContractList();
@@ -1065,13 +1095,22 @@ public class Manager {
       if (autoStopTime > 0 && oldHeadBlock.getNum() <= latestSolidityNumShutDown) {
         latestSolidityNumShutDown = -1;
       }
-      oldHeadBlock.getTransactions().forEach(tc -> {
+      int poppedCount = 0;
+      for (TransactionCapsule tc : oldHeadBlock.getTransactions()) {
         if (isMultiSignTransaction(tc.getInstance())) {
           ownerAddressSet.add(ByteArray.toHexString(tc.getOwnerAddress()));
         }
-        poppedTransactions.add(new TransactionCapsule(tc.getInstance()));
-      });
-      Metrics.gaugeInc(MetricKeys.Gauge.MANAGER_QUEUE, oldHeadBlock.getTransactions().size(),
+        Transaction raw = PostQuantumTransactions.isAggregated(tc.getInstance())
+            ? getRawPostQuantumTransaction(tc.getTransactionId()) : tc.getInstance();
+        if (raw != null) {
+          poppedTransactions.add(new TransactionCapsule(raw));
+          poppedCount++;
+        } else {
+          // Wait for regossip of the originals if this node never saw them.
+          transactionIdCache.invalidate(tc.getTransactionId());
+        }
+      }
+      Metrics.gaugeInc(MetricKeys.Gauge.MANAGER_QUEUE, poppedCount,
           MetricLabels.Gauge.QUEUE_POPPED);
 
     } catch (ItemNotFoundException | BadItemException e) {
@@ -1100,6 +1139,10 @@ public class Manager {
     if (block.getTransactions().size() != 0) {
       chainBaseManager.getTransactionRetStore()
           .put(ByteArray.fromLong(block.getNum()), block.getResult());
+      if (!pqCandidates.isEmpty()) {
+        block.getTransactions().forEach(tx -> pqCandidates.remove(tx.getTransactionId()));
+      }
+      discardPreparedProofUsedBy(block);
     }
 
     updateFork(block);
@@ -1187,8 +1230,7 @@ public class Manager {
         try (ISession tmpSession = revokingStore.buildSession()) {
           BlockCapsule forkBlock = item.getId().equals(newHead.getBlockId())
               ? newHead : item.getBlk();
-          if (!forkBlock.validateSignature(
-              getDynamicPropertiesStore(), getAccountStore())) {
+          if (deferPqBlockSignature(forkBlock) || !validateBlockSignature(forkBlock)) {
             throw new ValidateSignatureException(
                 "switch fork: block " + item.getNum() + " signature invalid");
           }
@@ -1267,7 +1309,26 @@ public class Manager {
     return flag;
   }
 
+  public boolean validateBlockSignature(BlockCapsule block) throws ValidateSignatureException {
+    return block.validateSignature(getDynamicPropertiesStore(), getAccountStore(),
+        chainBaseManager.getGenesisBlockId().getBytes(), chainBaseManager.getGenesisBlock()
+            .getTimeStamp());
+  }
+
+  public boolean deferPqBlockSignature(BlockCapsule block) {
+    return !block.getParentHash().equals(getDynamicPropertiesStore().getLatestBlockHeaderHash())
+        && (getDynamicPropertiesStore().getPostQuantumStage() >= PostQuantumTransactions.XMSS_STAGE
+            || !block.getInstance().getBlockHeader().getPqWitnessSignature().isEmpty());
+  }
+
+  public Transaction getRawPostQuantumTransaction(Sha256Hash txId) {
+    return pqRawTransactions.getIfPresent(txId);
+  }
+
   public List<TransactionCapsule> getVerifyTxs(BlockCapsule block) {
+    if (getDynamicPropertiesStore().getPostQuantumStage() >= PostQuantumTransactions.RAW_STAGE) {
+      return Collections.emptyList();
+    }
 
     if (pendingTransactions.size() == 0) {
       return block.getTransactions();
@@ -1336,13 +1397,15 @@ public class Manager {
         try (PendingManager pm = new PendingManager(this)) {
 
           if (!block.generatedByMyself) {
-            // Pending changes have been reset; use committed witness permissions for admission.
-            // switchFork also verifies admitted fork blocks against their own parent state.
-            if (!block.validateSignature(getDynamicPropertiesStore(), getAccountStore())) {
-              throw new ValidateSignatureException(
-                  "block " + block.getNum() + " signature invalid");
+            if (deferPqBlockSignature(block)) {
+              block.validateDeferredSignatureShape();
+            } else {
+              if (!validateBlockSignature(block)) {
+                throw new ValidateSignatureException("block " + block.getNum()
+                    + " signature invalid");
+              }
+              consensus.receiveBlock(block);
             }
-            consensus.receiveBlock(block);
           }
 
           if (block.getTransactions().stream()
@@ -1556,6 +1619,15 @@ public class Manager {
       AccountResourceInsufficientException, TransactionExpirationException,
       TooBigTransactionException, TooBigTransactionResultException,
       DupTransactionException, TaposException, ReceiptCheckErrException, VMIllegalException {
+    return processTransaction(trxCap, blockCap, null);
+  }
+
+  private TransactionInfo processTransaction(TransactionCapsule trxCap, BlockCapsule blockCap,
+      PostQuantumBlockProof.Prepared packingProof)
+      throws ValidateSignatureException, ContractValidateException, ContractExeException,
+      AccountResourceInsufficientException, TransactionExpirationException,
+      TooBigTransactionException, TooBigTransactionResultException,
+      DupTransactionException, TaposException, ReceiptCheckErrException, VMIllegalException {
     if (trxCap == null) {
       return null;
     }
@@ -1584,10 +1656,13 @@ public class Manager {
 
     validateDup(trxCap);
 
-    if (!trxCap.validateSignature(chainBaseManager.getAccountStore(),
-        chainBaseManager.getDynamicPropertiesStore())) {
-      throw new ValidateSignatureException(
-          String.format(" %s transaction signature validate failed", txId));
+    byte[] genesis = chainBaseManager.getGenesisBlockId().getBytes();
+    if (packingProof == null) {
+      PostQuantumTransactions.validate(trxCap, getAccountStore(), getDynamicPropertiesStore(),
+          genesis, blockCap == null ? null : blockCap.getVerifiedPqProof());
+    } else {
+      PostQuantumTransactions.validateForPacking(trxCap, getAccountStore(),
+          getDynamicPropertiesStore(), genesis, packingProof);
     }
 
     if (!trxCap.isInBlock()) {
@@ -1674,6 +1749,11 @@ public class Manager {
    * Generate a block.
    */
   public BlockCapsule generateBlock(Miner miner, long blockTime, long timeout) {
+    return generateBlock(miner, blockTime, timeout, true);
+  }
+
+  private BlockCapsule generateBlock(Miner miner, long blockTime, long timeout,
+      boolean usePreparedProof) {
     String address =  StringUtil.encode58Check(miner.getWitnessAddress().toByteArray());
     final Histogram.Timer timer = Metrics.histogramStartTimer(
         MetricKeys.Histogram.BLOCK_GENERATE_LATENCY, address);
@@ -1687,11 +1767,16 @@ public class Manager {
         blockTime, miner.getWitnessAddress());
     blockCapsule.generatedByMyself = true;
     session.reset();
-    session.setValue(revokingStore.buildSession());
-
-    accountStateCallBack.preExecute(blockCapsule);
-
-    if (getDynamicPropertiesStore().getAllowMultiSign() == 1) {
+    long pqStage = getDynamicPropertiesStore().getPostQuantumStage();
+    boolean aggregateOnly = pqStage >= PostQuantumTransactions.AGGREGATE_ONLY_STAGE;
+    boolean useXmss = pqStage >= PostQuantumTransactions.XMSS_STAGE;
+    long slot = PostQuantumWitness.slot(blockTime,
+        chainBaseManager.getGenesisBlock().getTimeStamp());
+    byte[] genesis = chainBaseManager.getGenesisBlockId().getBytes();
+    if (useXmss && !loadPqSigner(miner.getWitnessAddress(), slot)) {
+      return null;
+    }
+    if (!useXmss && getDynamicPropertiesStore().getAllowMultiSign() == 1) {
       byte[] privateKeyAddress = miner.getPrivateKeyAddress().toByteArray();
       AccountCapsule witnessAccount = getAccountStore()
           .get(miner.getWitnessAddress().toByteArray());
@@ -1701,15 +1786,31 @@ public class Manager {
       }
     }
 
+    PostQuantumBlockProof.Prepared prepared = null;
+    if (usePreparedProof && pqStage >= PostQuantumTransactions.AGGREGATE_STAGE) {
+      preparePendingPqProof();
+      prepared = pqPrepared;
+    }
+    PostQuantumPackingBudget pqBudget = pqStage < PostQuantumTransactions.RAW_STAGE ? null
+        : new PostQuantumPackingBudget(blockCapsule.getInstance(), prepared, useXmss,
+            getDynamicPropertiesStore().allowAccountStateRoot(), aggregateOnly);
+    session.setValue(revokingStore.buildSession());
+    accountStateCallBack.preExecute(blockCapsule);
     HistoryBlockHashUtil.write(this, blockCapsule);
 
     Set<String> accountSet = new HashSet<>();
     AtomicInteger shieldedTransCounts = new AtomicInteger(0);
     List<TransactionCapsule> toBePacked = new ArrayList<>();
+    List<TransactionCapsule> deferred = new ArrayList<>();
     long currentSize = blockCapsule.getInstance().getSerializedSize();
     boolean isSort = Args.getInstance().isOpenTransactionSort();
     int[] logSize = new int[] {pendingTransactions.size(), rePushTransactions.size(), 0, 0};
     while (pendingTransactions.size() > 0 || rePushTransactions.size() > 0) {
+      if (pqBudget != null && System.currentTimeMillis() > timeout) {
+        logger.warn("Processing transaction time exceeds the producing time {}.",
+            System.currentTimeMillis());
+        break;
+      }
       boolean fromPending = false;
       TransactionCapsule trx;
       if (pendingTransactions.size() > 0) {
@@ -1744,17 +1845,28 @@ public class Manager {
                 fromPending, pendingTransactions.size(), rePushTransactions.size());
         continue;
       }
-      if (System.currentTimeMillis() > timeout) {
+      if (pqBudget == null && System.currentTimeMillis() > timeout) {
         logger.warn("Processing transaction time exceeds the producing time {}.",
             System.currentTimeMillis());
         break;
       }
-
-      // check the block size
-      long trxPackSize = trx.computeTrxSizeForBlockMessage();
-      if ((currentSize + trxPackSize)
-          > ChainConstant.BLOCK_SIZE) {
+      if (aggregateOnly && PostQuantumTransactions.hasFields(trx.getInstance())
+          && (prepared == null || !prepared.coversRaw(trx.getInstance()))) {
+        queuePqProofCandidate(trx);
+        deferred.add(trx);
         postponedTrxCount++;
+        continue;
+      }
+      // check the block size
+      long trxPackSize = pqBudget == null ? trx.computeTrxSizeForBlockMessage() : 0;
+      PostQuantumPackingBudget.Candidate candidate =
+          pqBudget == null ? null : pqBudget.candidate(trx.getInstance());
+      if (pqBudget == null ? currentSize + trxPackSize > ChainConstant.BLOCK_SIZE
+          : !pqBudget.fits(candidate)) {
+        postponedTrxCount++;
+        if (pqBudget != null) {
+          deferred.add(trx);
+        }
         continue; // try pack more small trx
       }
       //shielded transaction
@@ -1784,11 +1896,24 @@ public class Manager {
       // apply transaction
       try (ISession tmpSession = revokingStore.buildSession()) {
         accountStateCallBack.preExeTrans();
-        processTransaction(trx, blockCapsule);
+        processTransaction(trx, blockCapsule, aggregateOnly ? prepared : null);
+        if (pqBudget != null) {
+          // Execution may change the encoded result. Check again before merging the snapshot.
+          candidate = pqBudget.candidate(trx.getInstance());
+          if (!pqBudget.fits(candidate)) {
+            deferred.add(trx);
+            postponedTrxCount++;
+            continue;
+          }
+        }
         accountStateCallBack.exeTransFinish();
         tmpSession.merge();
         toBePacked.add(trx);
-        currentSize += trxPackSize;
+        if (pqBudget == null) {
+          currentSize += trxPackSize;
+        } else {
+          pqBudget.add(candidate);
+        }
         if (fromPending) {
           logSize[2] += 1;
         } else {
@@ -1799,13 +1924,48 @@ public class Manager {
             blockCapsule.getNum(), e.getMessage());
       }
     }
+    if (aggregateOnly && prepared != null && !pqBudget.hasCompleteProof()) {
+      // Rebuild without the proof so speculative execution and the account root cannot leak.
+      pqPrepared = null;
+      accountStateCallBack.exceptionFinish();
+      session.reset();
+      restoreDeferredTransactions(toBePacked);
+      restoreDeferredTransactions(deferred);
+      Metrics.histogramObserve(timer);
+      return generateBlock(miner, blockTime, timeout, false);
+    }
     blockCapsule.addAllTransactions(toBePacked);
     accountStateCallBack.executeGenerateFinish();
 
     session.reset();
+    restoreDeferredTransactions(deferred);
 
+    if (pqBudget != null && pqBudget.hasCompleteProof()) {
+      blockCapsule = new BlockCapsule(prepared.apply(blockCapsule.getInstance(), genesis));
+    }
     blockCapsule.setMerkleRoot();
-    blockCapsule.sign(miner.getPrivateKey());
+    if (pqBudget != null && PostQuantumPackingBudget.signedSize(blockCapsule.getInstance(),
+        useXmss) > ChainConstant.BLOCK_SIZE) {
+      logger.error("Candidate block {} exceeds the size limit before signing",
+          blockCapsule.getNum());
+      return null;
+    }
+    if (useXmss) {
+      try {
+        byte[] message = blockCapsule.pqSigningMessage(genesis);
+        byte[] signature = pqSigner.sign(message, slot);
+        if (!PostQuantum.verifyXmss(pqSignerKey.toByteArray(), message, slot, signature)) {
+          logger.error("Local leanXMSS signature failed verification at slot {}", slot);
+          return null;
+        }
+        blockCapsule.setPqWitnessSignature(signature);
+      } catch (IOException | RuntimeException e) {
+        logger.error("leanXMSS block signing failed at slot {}", slot, e);
+        return null;
+      }
+    } else {
+      blockCapsule.sign(miner.getPrivateKey());
+    }
 
     BlockCapsule capsule = new BlockCapsule(blockCapsule.getInstance());
     capsule.generatedByMyself = true;
@@ -1819,6 +1979,29 @@ public class Manager {
         capsule.getSerializedSize());
 
     return capsule;
+  }
+
+  private void restoreDeferredTransactions(List<TransactionCapsule> deferred) {
+    for (TransactionCapsule tx : deferred) {
+      tx.setInBlock(false);
+      rePushTransactions.add(tx);
+      Metrics.gaugeInc(MetricKeys.Gauge.MANAGER_QUEUE, 1, MetricLabels.Gauge.QUEUE_REPUSH);
+    }
+  }
+
+  private void discardPreparedProofUsedBy(BlockCapsule block) {
+    for (TransactionCapsule tx : block.getTransactions()) {
+      Transaction transaction = tx.getInstance();
+      if (pqPrepared != null && pqPrepared.covers(transaction)) {
+        pqPrepared = null;
+      }
+      if (pqPreparedNext != null && pqPreparedNext.covers(transaction)) {
+        pqPreparedNext = null;
+      }
+      if (pqProvingTransactions.contains(transaction.getRawData())) {
+        pqProvingStale = true;
+      }
+    }
   }
 
   private void filterOwnerAddress(TransactionCapsule transactionCapsule, Set<String> result) {
@@ -1839,6 +2022,152 @@ public class Manager {
       default:
     }
     return false;
+  }
+
+  private boolean loadPqSigner(ByteString witness, long slot) {
+    PqWitnessKey key = PostQuantumWitness.activeKey(getAccountStore().get(witness.toByteArray()),
+        slot);
+    if (key.getPublicKey().isEmpty()) {
+      logger.error("No active leanXMSS witness key for slot {}", slot);
+      return false;
+    }
+    if (key.getPublicKey().equals(pqSignerKey)) {
+      return true;
+    }
+    String directory = System.getProperty("tron.pq.xmss.signerDirectory");
+    if (directory == null) {
+      logger.error("Missing tron.pq.xmss.signerDirectory");
+      return false;
+    }
+    String name = Hex.toHexString(key.getPublicKey().toByteArray());
+    try {
+      JournaledXmssSigner replacement = new JournaledXmssSigner(
+          Paths.get(directory, name + ".seed"), Paths.get(directory, name + ".journal"));
+      if (!key.getPublicKey().equals(ByteString.copyFrom(replacement.publicKey()))) {
+        replacement.close();
+        logger.error("Local leanXMSS key does not match the active witness key");
+        return false;
+      }
+      if (pqSigner != null) {
+        pqSigner.close();
+      }
+      pqSigner = replacement;
+      pqSignerKey = key.getPublicKey();
+      return true;
+    } catch (IOException | RuntimeException e) {
+      logger.error("Cannot load the active leanXMSS key", e);
+      return false;
+    }
+  }
+
+  private void queuePqProofCandidate(TransactionCapsule tx) {
+    long stage = getDynamicPropertiesStore().getPostQuantumStage();
+    if (!Args.getInstance().isWitness() || stage < PostQuantumTransactions.AGGREGATE_STAGE) {
+      return;
+    }
+    int maxCandidates = PostQuantumBlockProof.maxClaims(stage);
+    Transaction transaction = tx.getInstance();
+    if (stage >= PostQuantumTransactions.AGGREGATE_ONLY_STAGE) {
+      // A re-pushed transaction may already belong to a proof in the local pipeline.
+      if ((pqPrepared != null && pqPrepared.covers(transaction))
+          || (pqPreparedNext != null && pqPreparedNext.covers(transaction))
+          || (!pqProvingStale && pqProvingTransactions.contains(transaction.getRawData()))) {
+        return;
+      }
+      maxCandidates *= 2;
+    }
+    if (pqCandidates.size() < maxCandidates) {
+      pqCandidates.put(tx.getTransactionId(), transaction);
+    }
+  }
+
+  private synchronized void preparePendingPqProof() {
+    long stage = getDynamicPropertiesStore().getPostQuantumStage();
+    long headTime = getDynamicPropertiesStore().getLatestBlockHeaderTimestamp();
+    if (pqPrepared != null && (!pqPrepared.isForStage(stage) || pqPrepared.expiresBy(headTime))) {
+      pqPrepared = null;
+    }
+    if (pqPreparedNext != null
+        && (!pqPreparedNext.isForStage(stage) || pqPreparedNext.expiresBy(headTime))) {
+      pqPreparedNext = null;
+    }
+    if (pqPrepared == null) {
+      pqPrepared = pqPreparedNext;
+      pqPreparedNext = null;
+    }
+    boolean aggregateOnly = stage >= PostQuantumTransactions.AGGREGATE_ONLY_STAGE;
+    if (pqProving != null) {
+      if (!pqProving.isDone()) {
+        return;
+      }
+      try {
+        PostQuantumBlockProof.Prepared result = pqProving.get();
+        if (!pqProvingStale && result != null && result.isForStage(stage)
+            && !result.expiresBy(headTime)) {
+          if (aggregateOnly && pqPrepared != null) {
+            pqPreparedNext = result;
+          } else {
+            pqPrepared = result;
+          }
+        }
+      } catch (ExecutionException e) {
+        logger.warn("Post-quantum background proof generation failed", e.getCause());
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      } finally {
+        pqProving = null;
+        pqProvingStale = false;
+        pqProvingTransactions.clear();
+      }
+    }
+    if (pqCandidates.isEmpty()) {
+      return;
+    }
+    if (stage < PostQuantumTransactions.AGGREGATE_STAGE) {
+      pqCandidates.clear();
+      pqPrepared = null;
+      return;
+    }
+    pqCandidates.entrySet().removeIf(entry -> entry.getValue().getRawData().getExpiration()
+        <= headTime);
+    if (aggregateOnly && pqPreparedNext != null) {
+      return;
+    }
+    int minClaims = aggregateOnly ? 1 : MIN_PQ_PROVING_CLAIMS;
+    if (pqCandidates.values().stream().mapToInt(Transaction::getPqSignaturesCount).sum()
+        < minClaims) {
+      return;
+    }
+    List<Transaction> batch = new ArrayList<>();
+    int claimCount = 0;
+    long bodyBytes = 0;
+    long bodyBudget = ChainConstant.BLOCK_SIZE - PostQuantumBlockProof.MAX_PROOF_BYTES
+        - PQ_AGGREGATE_BLOCK_OVERHEAD;
+    Iterator<Transaction> iterator = pqCandidates.values().iterator();
+    while (iterator.hasNext()) {
+      Transaction tx = iterator.next();
+      int count = tx.getPqSignaturesCount();
+      long compactBytes = aggregateOnly ? CodedOutputStream.computeMessageSize(
+          Block.TRANSACTIONS_FIELD_NUMBER, tx.toBuilder().clearPqSignatures().build())
+          + Constant.MAX_RESULT_SIZE_IN_TX : 0;
+      if (count <= PostQuantumBlockProof.maxClaims(stage) - claimCount
+          && compactBytes <= bodyBudget - bodyBytes) {
+        batch.add(tx);
+        claimCount += count;
+        bodyBytes += compactBytes;
+        iterator.remove();
+      }
+    }
+    if (batch.isEmpty()) {
+      return;
+    }
+    if (pqProver == null) {
+      pqProver = ExecutorServiceManager.newSingleThreadExecutor("pq-prover", true);
+    }
+    byte[] genesis = chainBaseManager.getGenesisBlockId().getBytes();
+    batch.forEach(tx -> pqProvingTransactions.add(tx.getRawData()));
+    pqProving = pqProver.submit(() -> PostQuantumBlockProof.prepare(batch, genesis, stage));
   }
 
   private boolean isShieldedTransaction(Transaction transaction) {
@@ -1909,8 +2238,14 @@ public class Manager {
 
     //reset BlockEnergyUsage
     chainBaseManager.getDynamicPropertiesStore().saveBlockEnergyUsage(0);
-    //parallel check sign
-    if (!block.generatedByMyself) {
+    long pqStage = getDynamicPropertiesStore().getPostQuantumStage();
+    if (pqStage >= PostQuantumTransactions.RAW_STAGE
+        && block.getInstance().getSerializedSize() > ChainConstant.BLOCK_SIZE) {
+      throw new BadBlockException("Post-quantum block exceeds the block size limit");
+    }
+    block.verifyPqProof(pqStage, getDynamicPropertiesStore().getTotalSignNum(),
+        chainBaseManager.getGenesisBlockId().getBytes());
+    if (!block.generatedByMyself && pqStage < PostQuantumTransactions.RAW_STAGE) {
       try {
         preValidateTransactionSign(txs);
       } catch (InterruptedException e) {
@@ -2734,6 +3069,12 @@ public class Manager {
     stopRePushTriggerThread();
     EventPluginLoader.getInstance().stopPlugin();
     stopValidateSignThread();
+    if (pqProver != null) {
+      ExecutorServiceManager.shutdownAndAwaitTermination(pqProver, "pq-prover");
+    }
+    if (pqSigner != null) {
+      pqSigner.close();
+    }
     chainBaseManager.shutdown();
     revokingStore.shutdown();
     session.reset();

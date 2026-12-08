@@ -22,11 +22,13 @@ import org.tron.common.utils.Sha256Hash;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.Constant;
 import org.tron.core.actuator.ActuatorConstant;
+import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.P2pException;
 import org.tron.core.exception.P2pException.TypeEnum;
 import org.tron.core.exception.TransactionExpirationException;
+import org.tron.core.exception.ValidateSignatureException;
 import org.tron.core.net.TronNetDelegate;
 import org.tron.core.net.message.TronMessage;
 import org.tron.core.net.message.adv.TransactionMessage;
@@ -34,6 +36,7 @@ import org.tron.core.net.message.adv.TransactionsMessage;
 import org.tron.core.net.peer.Item;
 import org.tron.core.net.peer.PeerConnection;
 import org.tron.core.net.service.adv.AdvService;
+import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.protos.Protocol.Inventory.InventoryType;
 import org.tron.protos.Protocol.ReasonCode;
 import org.tron.protos.Protocol.Transaction;
@@ -184,6 +187,15 @@ public class TransactionsMsgHandler implements TronMsgHandler {
   }
 
   private boolean hasValidSignatureLengths(Transaction trx) {
+    if (PostQuantumTransactions.hasFields(trx)) {
+      DynamicPropertiesStore properties = chainBaseManager.getDynamicPropertiesStore();
+      try {
+        PostQuantumTransactions.validateShape(trx, properties.getPostQuantumStage(),
+            properties.getTotalSignNum(), false);
+      } catch (ValidateSignatureException e) {
+        return false;
+      }
+    }
     return trx.getSignatureList().stream()
         .allMatch(sig -> SignUtils.isValidLength(sig.size()));
   }

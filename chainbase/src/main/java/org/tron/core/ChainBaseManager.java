@@ -66,6 +66,7 @@ import org.tron.core.store.TransactionHistoryStore;
 import org.tron.core.store.TransactionRetStore;
 import org.tron.core.store.TreeBlockIndexStore;
 import org.tron.core.store.VotesStore;
+import org.tron.core.store.PqWitnessKeyStore;
 import org.tron.core.store.WitnessScheduleStore;
 import org.tron.core.store.WitnessStore;
 import org.tron.core.store.ZKProofStore;
@@ -90,6 +91,9 @@ public class ChainBaseManager {
   @Autowired
   @Getter
   private WitnessStore witnessStore;
+  @Autowired
+  @Getter
+  private PqWitnessKeyStore pqWitnessKeyStore;
   @Autowired
   @Getter
   private AssetIssueStore assetIssueStore;

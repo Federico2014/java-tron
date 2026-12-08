@@ -53,6 +53,7 @@ dependencies {
     }
 
     testImplementation group: 'org.springframework', name: 'spring-test', version: "${springVersion}"
+    testImplementation 'com.github.Federico2014:lean-pq-bindings:10f723c'
     testImplementation 'com.google.code.gson:gson:2.14.0'
     testImplementation('org.apache.httpcomponents:httpclient:4.5.13') {
         exclude group: 'commons-codec', module: 'commons-codec' // provided by :common

@@ -1,5 +1,7 @@
 package org.tron.core.store;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
+
 import static org.tron.common.math.Maths.max;
 import static org.tron.core.Constant.MAX_PROPOSAL_EXPIRE_TIME;
 import static org.tron.core.Constant.MIN_PROPOSAL_EXPIRE_TIME;
@@ -257,6 +259,7 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
 
   private static final byte[] ALLOW_STRICT_ECDSA_VALIDATION =
       "ALLOW_STRICT_ECDSA_VALIDATION".getBytes();
+  private static final byte[] POST_QUANTUM_STAGE = "POST_QUANTUM_STAGE".getBytes(UTF_8);
 
   private static final byte[] CLOSE_EXCHANGE = "CLOSE_EXCHANGE".getBytes();
 
@@ -3111,6 +3114,15 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
 
   public boolean allowStrictEcdsaValidation() {
     return getAllowStrictEcdsaValidation() == 1L;
+  }
+
+  public long getPostQuantumStage() {
+    return Optional.ofNullable(getUnchecked(POST_QUANTUM_STAGE))
+        .map(BytesCapsule::getData).map(ByteArray::toLong).orElse(0L);
+  }
+
+  public void savePostQuantumStage(long stage) {
+    put(POST_QUANTUM_STAGE, new BytesCapsule(ByteArray.fromLong(stage)));
   }
 
   public void saveTurkishKeyMigrationDone(long num) {

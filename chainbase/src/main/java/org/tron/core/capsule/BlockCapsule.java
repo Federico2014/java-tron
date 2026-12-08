@@ -33,6 +33,7 @@ import lombok.Setter;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.collections4.CollectionUtils;
 import org.tron.common.bloom.Bloom;
+import org.tron.common.crypto.PostQuantum;
 import org.tron.common.crypto.SignInterface;
 import org.tron.common.crypto.SignUtils;
 import org.tron.common.utils.ByteArray;
@@ -47,6 +48,7 @@ import org.tron.core.store.AccountStore;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.protos.Protocol.Block;
 import org.tron.protos.Protocol.BlockHeader;
+import org.tron.protos.Protocol.PqWitnessKey;
 import org.tron.protos.Protocol.Transaction;
 
 @Slf4j(topic = "capsule")
@@ -61,6 +63,8 @@ public class BlockCapsule implements ProtoCapsule<Block> {
   private Block block;
   private List<TransactionCapsule> transactions = new ArrayList<>();
   private boolean isSwitch;
+  @Getter
+  private PostQuantumBlockProof verifiedPqProof;
   @Getter
   @Setter
   private Bloom bloom;
@@ -180,8 +184,51 @@ public class BlockCapsule implements ProtoCapsule<Block> {
     return Sha256Hash.of(this.block.getBlockHeader().getRawData().toByteArray());
   }
 
+  public byte[] pqSigningMessage(byte[] genesis) {
+    return PostQuantum.digest("xmss-block", genesis, getRawHash().getBytes());
+  }
+
+  public void setPqWitnessSignature(byte[] signature) {
+    block = block.toBuilder().setBlockHeader(block.getBlockHeader().toBuilder()
+        .clearWitnessSignature().setPqWitnessSignature(ByteString.copyFrom(signature))).build();
+  }
+
+  public void verifyPqProof(long stage, long maxSigners, byte[] genesis)
+      throws ValidateSignatureException {
+    verifiedPqProof = PostQuantumBlockProof.verify(block, stage, maxSigners, genesis);
+  }
+
+  public void validateDeferredSignatureShape() throws ValidateSignatureException {
+    BlockHeader header = block.getBlockHeader();
+    boolean xmss = header.getWitnessSignature().isEmpty()
+        && header.getPqWitnessSignature().size() == PostQuantum.XMSS_SIGNATURE_BYTES;
+    boolean legacy = header.getPqWitnessSignature().isEmpty()
+        && SignUtils.isValidLength(header.getWitnessSignature().size());
+    if (!xmss && !legacy) {
+      throw new ValidateSignatureException("Malformed deferred block signature");
+    }
+  }
+
+  public boolean validateSignature(DynamicPropertiesStore properties, AccountStore accounts,
+      byte[] genesis, long genesisTime) throws ValidateSignatureException {
+    BlockHeader header = block.getBlockHeader();
+    if (properties.getPostQuantumStage() < PostQuantumTransactions.XMSS_STAGE) {
+      return validateSignature(properties, accounts);
+    }
+    long slot = PostQuantumWitness.slot(getTimeStamp(), genesisTime);
+    PqWitnessKey key = PostQuantumWitness.activeKey(
+        accounts.get(getWitnessAddress().toByteArray()), slot);
+    return header.getWitnessSignature().isEmpty()
+        && PostQuantum.verifyXmss(key.getPublicKey().toByteArray(), pqSigningMessage(genesis),
+            slot, header.getPqWitnessSignature().toByteArray());
+  }
+
   public boolean validateSignature(DynamicPropertiesStore dynamicPropertiesStore,
       AccountStore accountStore) throws ValidateSignatureException {
+    if (!block.getBlockHeader().getPqWitnessSignature().isEmpty()
+        || dynamicPropertiesStore.getPostQuantumStage() >= PostQuantumTransactions.XMSS_STAGE) {
+      throw new ValidateSignatureException("Invalid leanXMSS stage or missing chain context");
+    }
     try {
       ByteString witnessSignature = block.getBlockHeader().getWitnessSignature();
       boolean strictEcdsaValidation = dynamicPropertiesStore.allowStrictEcdsaValidation();
@@ -323,7 +370,8 @@ public class BlockCapsule implements ProtoCapsule<Block> {
   }
 
   public boolean hasWitnessSignature() {
-    return !getInstance().getBlockHeader().getWitnessSignature().isEmpty();
+    return !block.getBlockHeader().getWitnessSignature().isEmpty()
+        || !block.getBlockHeader().getPqWitnessSignature().isEmpty();
   }
 
   public boolean sanitize() {
