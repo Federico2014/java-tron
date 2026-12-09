@@ -208,8 +208,10 @@ public class BandwidthProcessor extends ResourceProcessor {
       long now, TransactionTrace trace, boolean usePqFee)
       throws AccountResourceInsufficientException {
     long rate = dynamicPropertiesStore.getCreateNewAccountBandwidthRate();
-    long netCost = usePqFee ? checkedNewAccountCost(bytes, rate) : bytes * rate;
-    if (useNewAccountBandwidth(accountCapsule, netCost, now, trace)) {
+    // A PQ bandwidth cost above the long range cannot be covered by staked bandwidth.
+    boolean bandwidthCostOverflows = usePqFee && bytes > 0 && rate > Long.MAX_VALUE / bytes;
+    if (!bandwidthCostOverflows
+        && useNewAccountBandwidth(accountCapsule, bytes * rate, now, trace)) {
       return;
     }
 
@@ -233,12 +235,6 @@ public class BandwidthProcessor extends ResourceProcessor {
       throw new AccountResourceInsufficientException(
           "PQ new account resource cost exceeds long range");
     }
-  }
-
-  public boolean consumeBandwidthForCreateNewAccount(AccountCapsule accountCapsule, long bytes,
-      long now, TransactionTrace trace) {
-    long netCost = bytes * dynamicPropertiesStore.getCreateNewAccountBandwidthRate();
-    return useNewAccountBandwidth(accountCapsule, netCost, now, trace);
   }
 
   private boolean useNewAccountBandwidth(AccountCapsule accountCapsule, long netCost,
@@ -273,12 +269,6 @@ public class BandwidthProcessor extends ResourceProcessor {
       return true;
     }
     return false;
-  }
-
-  public boolean consumeFeeForCreateNewAccount(AccountCapsule accountCapsule,
-      TransactionTrace trace) {
-    return consumeFeeForCreateNewAccount(accountCapsule,
-        dynamicPropertiesStore.getCreateAccountFee(), trace);
   }
 
   private boolean consumeFeeForCreateNewAccount(AccountCapsule accountCapsule, long fee,

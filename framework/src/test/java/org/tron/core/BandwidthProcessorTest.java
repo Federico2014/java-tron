@@ -217,19 +217,11 @@ public class BandwidthProcessorTest extends BaseTest {
   @Test
   public void testCreateNewAccount() throws Exception {
     BandwidthProcessor processor = new BandwidthProcessor(chainBaseManager);
-    TransferAssetContract transferAssetContract = getTransferAssetContract();
-    TransactionCapsule trx = new TransactionCapsule(transferAssetContract);
-
     String NOT_EXISTS_ADDRESS =
         Wallet.getAddressPreFixString() + "008794500882809695a8a687866e76d4271a1abc";
-    transferAssetContract = transferAssetContract.toBuilder()
+    TransferAssetContract transferAssetContract = getTransferAssetContract().toBuilder()
         .setToAddress(ByteString.copyFrom(ByteArray.fromHexString(NOT_EXISTS_ADDRESS))).build();
-
-    org.tron.protos.Protocol.Transaction.Contract contract =
-        org.tron.protos.Protocol.Transaction.Contract
-            .newBuilder()
-            .setType(Protocol.Transaction.Contract.ContractType.TransferAssetContract).setParameter(
-            Any.pack(transferAssetContract)).build();
+    TransactionCapsule trx = new TransactionCapsule(transferAssetContract);
 
     chainBaseManager.getDynamicPropertiesStore().saveLatestBlockHeaderTimestamp(1526647838000L);
     chainBaseManager.getDynamicPropertiesStore()
@@ -238,12 +230,15 @@ public class BandwidthProcessorTest extends BaseTest {
     AccountCapsule ownerCapsule = chainBaseManager.getAccountStore()
         .get(ByteArray.fromHexString(OWNER_ADDRESS));
     ownerCapsule.setFrozen(10_000_000L, 0L);
+    chainBaseManager.getAccountStore().put(ownerCapsule.createDbKey(), ownerCapsule);
 
-    Assert.assertEquals(true, processor.contractCreateNewAccount(contract));
-    long bytes = trx.getSerializedSize();
+    Assert.assertTrue(processor.contractCreateNewAccount(trx.getInstance().getRawData()
+        .getContract(0)));
+    long bytes = trx.getSerializedSize() + (chainBaseManager.getDynamicPropertiesStore().supportVM()
+        ? Constant.MAX_RESULT_SIZE_IN_TX : 0);
     TransactionTrace trace = new TransactionTrace(trx, StoreFactory
         .getInstance(), new RuntimeImpl());
-    processor.consumeBandwidthForCreateNewAccount(ownerCapsule, bytes, 1526647838000L, trace);
+    processor.consume(trx, trace);
 
     AccountCapsule ownerCapsuleNew = chainBaseManager.getAccountStore()
         .get(ByteArray.fromHexString(OWNER_ADDRESS));
@@ -1162,6 +1157,29 @@ public class BandwidthProcessorTest extends BaseTest {
   }
 
   @Test
+  public void pqNewAccountFeeUsesBalanceWhenBandwidthCostOverflows() throws Exception {
+    DynamicPropertiesStore store = chainBaseManager.getDynamicPropertiesStore();
+    try (ISession setup = dbManager.getRevokingStore().buildSession(true)) {
+      long initialBalance = 1_000_000L;
+      prepareNewAccountFee(initialBalance);
+      store.saveAllowPqNewAccountFee(1);
+      store.saveCreateNewAccountBandwidthRate(100_000_000_000_000_000L);
+      TransactionCapsule tx = newAccountTransfer(PQScheme.ML_DSA_44, false);
+      long bytes = bandwidthBytes(tx);
+      Assert.assertTrue(bytes > Long.MAX_VALUE / store.getCreateNewAccountBandwidthRate());
+      long expectedFee = bytes * store.getTransactionFee();
+      long previousTotal = store.getTotalCreateAccountCost();
+
+      TransactionTrace trace = chargeBandwidth(tx);
+      Assert.assertEquals(0, trace.getReceipt().getNetUsage());
+      Assert.assertEquals(expectedFee, trace.getReceipt().getNetFee());
+      Assert.assertEquals(initialBalance - expectedFee, chainBaseManager.getAccountStore()
+          .get(ByteArray.fromHexString(OWNER_ADDRESS)).getBalance());
+      Assert.assertEquals(previousTotal + expectedFee, store.getTotalCreateAccountCost());
+    }
+  }
+
+  @Test
   public void pqNewAccountFeeRejectsInsufficientBalanceAndOverflow() throws Exception {
     DynamicPropertiesStore store = chainBaseManager.getDynamicPropertiesStore();
     try (ISession setup = dbManager.getRevokingStore().buildSession(true)) {
@@ -1174,9 +1192,9 @@ public class BandwidthProcessorTest extends BaseTest {
       Assert.assertTrue(insufficient.getMessage()
           .contains("balance[" + bandwidthBytes(tx) * 3 + "]"));
       store.saveTransactionFee(Long.MAX_VALUE);
-      assertThrows(AccountResourceInsufficientException.class, () -> chargeBandwidth(tx));
-      store.saveCreateNewAccountBandwidthRate(Long.MAX_VALUE);
-      assertThrows(AccountResourceInsufficientException.class, () -> chargeBandwidth(tx));
+      AccountResourceInsufficientException feeOverflow = assertThrows(
+          AccountResourceInsufficientException.class, () -> chargeBandwidth(tx));
+      Assert.assertTrue(feeOverflow.getMessage().contains("exceeds long range"));
       Assert.assertEquals(total, store.getTotalCreateAccountCost());
       Assert.assertEquals(200, chainBaseManager.getAccountStore()
           .get(ByteArray.fromHexString(OWNER_ADDRESS)).getBalance());
