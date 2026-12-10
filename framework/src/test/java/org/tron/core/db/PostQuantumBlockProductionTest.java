@@ -329,7 +329,7 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     assertFalse(received.generatedByMyself);
     TronNetDelegate delegate = context.getBean(TronNetDelegate.class);
     delegate.validBlock(received);
-    assertTrue(dbManager.validateBlockSignature(received));
+    delegate.validSignature(received);
     Block block = received.getInstance();
     assertEquals(TRANSFER_COUNT, block.getTransactionsCount());
     assertTrue("The signed block must fit the existing 2 MB limit",

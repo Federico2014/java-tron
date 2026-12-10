@@ -45,22 +45,23 @@ public class PostQuantumTest {
   }
 
   @Test
-  public void oneProofCoversThreeHundredSphincsSignatures() {
+  public void recursiveProofCoversClaimsAcrossLeafBatches() {
+    int claimCount = 129;
     List<Claim> claims = new ArrayList<>();
     List<byte[]> signatures = new ArrayList<>();
     try (SphincsSecretKey key = SphincsSecretKey.fromSeed(new byte[32])) {
       byte[] publicKey = key.publicKey();
-      for (int i = 0; i < 300; i++) {
+      for (int i = 0; i < claimCount; i++) {
         byte[] message = PostQuantum.digest("aggregate-capacity",
             ByteBuffer.allocate(Integer.BYTES).putInt(i).array());
         claims.add(new Claim(publicKey, message));
         signatures.add(key.sign(message));
       }
     }
-    byte[] proof = PostQuantum.aggregate(claims, signatures);
+    byte[] proof = PostQuantum.aggregateRecursively(claims, signatures);
     assertTrue("proof bytes: " + proof.length, proof.length <= 512 * 1024);
     assertTrue(PostQuantum.verifyAggregate(proof, claims));
-    assertFalse(PostQuantum.verifyAggregate(proof, claims.subList(0, 299)));
+    assertFalse(PostQuantum.verifyAggregate(proof, claims.subList(0, claimCount - 1)));
   }
 
   @Test

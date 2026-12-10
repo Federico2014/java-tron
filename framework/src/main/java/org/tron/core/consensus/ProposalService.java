@@ -1,6 +1,7 @@
 package org.tron.core.consensus;
 
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.PostQuantumWitness;
@@ -22,6 +23,17 @@ import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 public class ProposalService extends ProposalUtil {
 
   public static boolean process(Manager manager, ProposalCapsule proposalCapsule) {
+    return process(manager, proposalCapsule,
+        () -> PostQuantumWitness.allActiveWitnessesReady(manager.getChainBaseManager()));
+  }
+
+  static boolean process(Manager manager, ProposalCapsule proposalCapsule, long blockTimestamp) {
+    return process(manager, proposalCapsule, () -> PostQuantumWitness.allActiveWitnessesReady(
+        manager.getChainBaseManager(), blockTimestamp));
+  }
+
+  private static boolean process(Manager manager, ProposalCapsule proposalCapsule,
+      BooleanSupplier witnessesReady) {
     Map<Long, Long> map = proposalCapsule.getInstance().getParametersMap();
     boolean find = true;
     for (Map.Entry<Long, Long> entry : map.entrySet()) {
@@ -456,7 +468,7 @@ public class ProposalService extends ProposalUtil {
                   || manager.getChainBaseManager().getForkController()
                       .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_HIGH_CAPACITY))
               && (requested != PostQuantumTransactions.XMSS_STAGE
-                  || PostQuantumWitness.allActiveWitnessesReady(manager.getChainBaseManager()))) {
+                  || witnessesReady.getAsBoolean())) {
             manager.getDynamicPropertiesStore().savePostQuantumStage(requested);
           } else {
             find = false;

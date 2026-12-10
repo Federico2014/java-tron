@@ -25,6 +25,10 @@ public class ProposalController {
 
 
   public void processProposals() {
+    processProposals(manager.getDynamicPropertiesStore().getLatestBlockHeaderTimestamp());
+  }
+
+  public void processProposals(long blockTimestamp) {
     long latestProposalNum = manager.getDynamicPropertiesStore().getLatestProposalNum();
     if (latestProposalNum == 0) {
       logger.info("latestProposalNum is 0, return");
@@ -61,7 +65,7 @@ public class ProposalController {
 
       long currentTime = manager.getDynamicPropertiesStore().getNextMaintenanceTime();
       if (proposalCapsule.hasExpired(currentTime)) {
-        processProposal(proposalCapsule);
+        processProposal(proposalCapsule, blockTimestamp);
         proposalNum--;
         continue;
       }
@@ -73,11 +77,15 @@ public class ProposalController {
   }
 
   public void processProposal(ProposalCapsule proposalCapsule) {
+    processProposal(proposalCapsule,
+        manager.getDynamicPropertiesStore().getLatestBlockHeaderTimestamp());
+  }
 
+  private void processProposal(ProposalCapsule proposalCapsule, long blockTimestamp) {
     List<ByteString> activeWitnesses = this.manager.getWitnessScheduleStore().getActiveWitnesses();
     if (proposalCapsule.hasMostApprovals(activeWitnesses)) {
       if (proposalCapsule.getParameters().containsKey(ProposalType.POST_QUANTUM_STAGE.getCode())) {
-        boolean activated = ProposalService.process(manager, proposalCapsule);
+        boolean activated = ProposalService.process(manager, proposalCapsule, blockTimestamp);
         proposalCapsule.setState(activated ? State.APPROVED : State.DISAPPROVED);
         manager.getProposalStore().put(proposalCapsule.createDbKey(), proposalCapsule);
         return;

@@ -2305,7 +2305,7 @@ public class Manager {
     if (flag) {
       boolean strictEcdsaValidation = getDynamicPropertiesStore()
           .allowStrictEcdsaValidation();
-      proposalController.processProposals();
+      proposalController.processProposals(block.getTimeStamp());
       if (!strictEcdsaValidation && getDynamicPropertiesStore()
           .allowStrictEcdsaValidation()) {
         // Legacy verification results must not survive the consensus-rule activation boundary.

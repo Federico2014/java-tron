@@ -485,7 +485,7 @@ public class TronNetDelegateTest {
     AccountStore accounts = mock(AccountStore.class);
     Mockito.when(manager.validateBlockSignature(Mockito.any())).thenAnswer(invocation -> {
       BlockCapsule block = invocation.getArgument(0);
-      return block.validateSignature(properties, accounts);
+      return block.validateSignature(properties, accounts, Sha256Hash.ZERO_HASH.getBytes(), 0);
     });
     TronNetDelegate delegate = Mockito.spy(new TronNetDelegate());
     setField(delegate, "dbManager", manager);

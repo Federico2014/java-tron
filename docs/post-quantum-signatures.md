@@ -17,6 +17,16 @@ parameter 105. Apply separate proposals in order:
 | 4 | Require all leanSPHINCS block transactions to be covered by one proof, with at most 300 total claims. Requires witness fork version 42. |
 | 5 | Increase the per-block cap to 512 claims. Requires witness fork version 43. The block interval and byte limits are unchanged. |
 
+This build emits witness fork version 43. When it passes, the fork controller
+can also mark versions 41 and 42 as passed. The version thresholds do not
+guarantee a waiting period between stages; proposal 105 still advances one
+stage per proposal.
+
+Stage 3 checks the scheduled witnesses' key readiness at the maintenance
+block's slot. Later elections filter out candidates without an active XMSS
+key. A deployment should verify that enough eligible witnesses are available
+before activation; the current election can produce a shorter schedule.
+
 A permission contains either legacy keys or leanSPHINCS keys. A leanSPHINCS
 owner cannot downgrade to legacy authorization or retain legacy active
 permissions. The existing 21-byte address on a PQ permission key is an
@@ -40,8 +50,11 @@ files and their directory to the signer.
 The absolute DPoS slot is the signing leaf. Each reservation is appended and
 flushed before signing. A restarted process refuses to sign a reserved or
 earlier slot, even after a chain rollback. Never replace, truncate or restore
-the journal from an older snapshot. If its integrity is in doubt, rotate the
-key. Do not run independent local signers with the same seed: high-availability
+the journal from an older snapshot. The local journal cannot detect restoration
+of a complete older copy. Production deployments must prevent rollback of the
+signer state or use an independent durable high-water mark. If the latest
+reservation cannot be established, retire the seed and rotate to a new key.
+Do not run independent local signers with the same seed: high-availability
 deployments must arrange a single writer and a shared durable state. Cold XMSS
 key expansion or crossing a bottom-tree boundary can miss a slot; benchmark
 this on the target hardware before activation.
@@ -59,19 +72,26 @@ the proof before transaction execution and then verify permission and weight
 against the state at each transaction. Transaction ID, bandwidth and
 multisig fees are independent of RAW versus aggregate representation.
 
+The gRPC `BlockExtention` response includes the complete proof in `pq_proof`
+when present in the original block, including entries in block lists.
+
 The producer runs at most one proving job at a time on a background worker.
 In stages 2 and 3, it may use RAW when a proof is unavailable and can aggregate
 at most 128 claims. In stages 4 and 5, the worker may prepare the next batch
 while one proof is already ready, and keeps at most two ready proofs locally. Each block
 still carries at most one proof. The prover groups up to 128 claims per
 child and recursively combines the children into the single wire proof.
-RAW signatures are still used
-for transaction admission and gossip, but are never included in blocks.
-If a proof is not ready or cannot be included as a whole, the producer can
-still publish a block without leanSPHINCS transactions. The limits remain
+RAW signatures are still used for transaction admission and gossip. In stages
+4 and 5 they are never included in blocks: if a proof is not ready or cannot
+be included as a whole, the producer can still publish a block without
+leanSPHINCS transactions. The limits remain
 512 KiB for the single proof and 2 MB for the whole block. On reorg, a node
 can requeue a transaction if its original signatures are still cached;
 otherwise it waits for regossip.
+
+PQ blocks requiring validation after receipt are advertised only after main
+chain application. Merely holding a candidate in the fork cache does not
+establish that the candidate passed validation against its parent state.
 
 ## Native dependency
 

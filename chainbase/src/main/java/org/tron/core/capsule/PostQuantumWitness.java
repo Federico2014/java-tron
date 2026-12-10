@@ -86,7 +86,12 @@ public final class PostQuantumWitness {
   }
 
   public static boolean allActiveWitnessesReady(ChainBaseManager manager) {
-    long slot = headSlot(manager);
+    return allActiveWitnessesReady(manager,
+        manager.getDynamicPropertiesStore().getLatestBlockHeaderTimestamp());
+  }
+
+  public static boolean allActiveWitnessesReady(ChainBaseManager manager, long blockTimestamp) {
+    long slot = slot(blockTimestamp, manager.getGenesisBlock().getTimeStamp());
     List<ByteString> witnesses = manager.getWitnessScheduleStore().getActiveWitnesses();
     return !witnesses.isEmpty() && witnesses.stream().allMatch(address ->
         !activeKey(manager.getAccountStore().get(address.toByteArray()), slot)

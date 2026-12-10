@@ -38,6 +38,7 @@ import org.tron.common.utils.ReflectUtils;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.Constant;
+import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.P2pException;
@@ -828,11 +829,48 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   }
 
   private double droppedTransactions() {
+    return droppedTransactions(MetricLabels.Counter.TX_REJECT_INVALID_SIGNATURE_LENGTH);
+  }
+
+  private double droppedTransactions(String reason) {
     Double value = CollectorRegistry.defaultRegistry.getSampleValue(
         MetricKeys.Counter.TX_REJECT + "_total", new String[]{"source", "reason"},
-        new String[]{MetricLabels.Counter.TX_REJECT_P2P,
-            MetricLabels.Counter.TX_REJECT_INVALID_SIGNATURE_LENGTH});
+        new String[]{MetricLabels.Counter.TX_REJECT_P2P, reason});
     return value == null ? 0 : value;
+  }
+
+  @Test
+  public void testInvalidPqEnvelopeHasSeparateRejectionReason() throws Exception {
+    Protocol.Transaction.Builder tx = buildTransferMessage(1).getTransactions()
+        .getTransactions(0).toBuilder().clearSignature();
+    tx.getRawDataBuilder().addPqSigners(ByteString.copyFrom(new byte[32]));
+    Protocol.Transaction malformed = tx.build();
+    TransactionsMessage message = new TransactionsMessage(Collections.singletonList(malformed));
+    PeerConnection peer = Mockito.mock(PeerConnection.class);
+    stubAdvInvRequest(peer, message);
+    TransactionsMsgHandler handler = new TransactionsMsgHandler();
+    boolean metricsEnabled = Args.getInstance().isMetricsPrometheusEnable();
+    Args.getInstance().setMetricsPrometheusEnable(true);
+    try {
+      ChainBaseManager chain = Mockito.mock(ChainBaseManager.class);
+      DynamicPropertiesStore properties = Mockito.mock(DynamicPropertiesStore.class);
+      Mockito.when(chain.getDynamicPropertiesStore()).thenReturn(properties);
+      Mockito.when(properties.getPostQuantumStage()).thenReturn(PostQuantumTransactions.RAW_STAGE);
+      Mockito.when(properties.getTotalSignNum()).thenReturn(1);
+      setField(handler, "chainBaseManager", chain);
+      String reason = MetricLabels.Counter.TX_REJECT_INVALID_PQ_ENVELOPE;
+      double envelopes = droppedTransactions(reason);
+      double lengths = droppedTransactions();
+      P2pException error = Assert.assertThrows(P2pException.class,
+          () -> handler.processMessage(peer, message));
+      Assert.assertEquals(TypeEnum.BAD_TRX, error.getType());
+      Assert.assertTrue(error.getMessage().contains("post-quantum transaction envelope"));
+      Assert.assertEquals(envelopes + 1, droppedTransactions(reason), 0);
+      Assert.assertEquals(lengths, droppedTransactions(), 0);
+    } finally {
+      Args.getInstance().setMetricsPrometheusEnable(metricsEnabled);
+      handler.close();
+    }
   }
 
   @Test

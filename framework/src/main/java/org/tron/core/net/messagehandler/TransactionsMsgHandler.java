@@ -13,6 +13,7 @@ import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import org.tron.common.crypto.PostQuantum;
 import org.tron.common.crypto.SignUtils;
 import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.prometheus.MetricKeys;
@@ -182,22 +183,27 @@ public class TransactionsMsgHandler implements TronMsgHandler {
         throw new P2pException(TypeEnum.BAD_TRX,
             "TransactionsMessage contains a transaction with invalid signature lengths");
       }
+      if (PostQuantumTransactions.hasFields(trx)) {
+        DynamicPropertiesStore properties = chainBaseManager.getDynamicPropertiesStore();
+        try {
+          PostQuantumTransactions.validateShape(trx, properties.getPostQuantumStage(),
+              properties.getTotalSignNum(), false);
+        } catch (ValidateSignatureException e) {
+          Metrics.counterInc(MetricKeys.Counter.TX_REJECT, 1,
+              MetricLabels.Counter.TX_REJECT_P2P,
+              MetricLabels.Counter.TX_REJECT_INVALID_PQ_ENVELOPE);
+          throw new P2pException(TypeEnum.BAD_TRX, e);
+        }
+      }
     }
     return seen;
   }
 
   private boolean hasValidSignatureLengths(Transaction trx) {
-    if (PostQuantumTransactions.hasFields(trx)) {
-      DynamicPropertiesStore properties = chainBaseManager.getDynamicPropertiesStore();
-      try {
-        PostQuantumTransactions.validateShape(trx, properties.getPostQuantumStage(),
-            properties.getTotalSignNum(), false);
-      } catch (ValidateSignatureException e) {
-        return false;
-      }
-    }
     return trx.getSignatureList().stream()
-        .allMatch(sig -> SignUtils.isValidLength(sig.size()));
+        .allMatch(sig -> SignUtils.isValidLength(sig.size()))
+        && trx.getPqSignaturesList().stream()
+            .allMatch(sig -> sig.size() == PostQuantum.SPHINCS_SIGNATURE_BYTES);
   }
 
   private void handleSmartContract() {
