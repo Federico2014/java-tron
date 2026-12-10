@@ -588,6 +588,7 @@ public class BlockFetchFailureTest {
   private static TronNetDelegate inactiveWitnessDelegate(long maintenanceInterval)
       throws Exception {
     TronNetDelegate delegate = spy(new TronNetDelegate());
+    ReflectUtils.setFieldValue(delegate, "dbManager", mock(Manager.class));
     WitnessScheduleStore schedule = mock(WitnessScheduleStore.class);
     ReflectUtils.setFieldValue(delegate, "witnessScheduleStore", schedule);
     when(schedule.getActiveWitnesses()).thenReturn(Collections.emptyList());

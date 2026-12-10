@@ -237,11 +237,20 @@ message Account {
 
   int64 delegated_frozenV2_balance_for_bandwidth = 36;
   int64 acquired_delegated_frozenV2_balance_for_bandwidth = 37;
+  PqWitnessKey pq_witness_key = 61;
+  PqWitnessKey next_pq_witness_key = 62;
+}
+
+message PqWitnessKey {
+  bytes public_key = 1;
+  int64 version = 2;
+  int64 activation_slot = 3;
 }
 
 message Key {
   bytes address = 1;
   int64 weight = 2;
+  bytes lean_sphincs_public_key = 3;
 }
 
 message DelegatedResource {
@@ -442,12 +451,14 @@ message Transaction {
     bytes scripts = 12;
     int64 timestamp = 14;
     int64 fee_limit = 18;
+    repeated bytes pq_signers = 19;
   }
 
   raw raw_data = 1;
   // only support size = 1,  repeated list here for muti-sig extension
   repeated bytes signature = 2;
   repeated Result ret = 5;
+  repeated bytes pq_signatures = 6;
 }
 
 message TransactionInfo {
@@ -511,15 +522,19 @@ message BlockHeader {
     bytes witness_address = 9;
     int32 version = 10;
     bytes accountStateRoot = 11;
+    bytes pq_proof_hash = 12;
+    bytes pq_claims_hash = 13;
   }
   raw raw_data = 1;
   bytes witness_signature = 2;
+  bytes pq_witness_signature = 3;
 }
 
 // block
 message Block {
   repeated Transaction transactions = 1;
   BlockHeader block_header = 2;
+  bytes pq_proof = 3;
 }
 
 message ChainInventory {

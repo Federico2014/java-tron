@@ -1,6 +1,5 @@
 package org.tron.core.db;
 
-import static org.tron.core.Constant.PER_SIGN_LENGTH;
 import static org.tron.core.config.Parameter.ChainConstant.TRX_PRECISION;
 import static org.tron.protos.Protocol.Transaction.Contract.ContractType.ShieldedTransferContract;
 import static org.tron.protos.Protocol.Transaction.Contract.ContractType.TransferAssetContract;
@@ -18,6 +17,7 @@ import org.tron.core.ChainBaseManager;
 import org.tron.core.Constant;
 import org.tron.core.capsule.AccountCapsule;
 import org.tron.core.capsule.AssetIssueCapsule;
+import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.exception.AccountResourceInsufficientException;
 import org.tron.core.exception.ContractValidateException;
@@ -114,9 +114,10 @@ public class BandwidthProcessor extends ResourceProcessor {
     long bytesSize;
 
     if (chainBaseManager.getDynamicPropertiesStore().supportVM()) {
-      bytesSize = trx.getInstance().toBuilder().clearRet().build().getSerializedSize();
+      bytesSize = PostQuantumTransactions.logicalSize(
+          trx.getInstance().toBuilder().clearRet().build());
     } else {
-      bytesSize = trx.getSerializedSize();
+      bytesSize = PostQuantumTransactions.logicalSize(trx.getInstance());
     }
 
     for (Contract contract : contracts) {
@@ -139,9 +140,8 @@ public class BandwidthProcessor extends ResourceProcessor {
       if (contractCreateNewAccount(contract)) {
         if (optimizeTxs) {
           long maxCreateAccountTxSize = dynamicPropertiesStore.getMaxCreateAccountTxSize();
-          int signatureCount = trx.getInstance().getSignatureCount();
-          long createAccountBytesSize = trx.getInstance().toBuilder().clearRet()
-              .build().getSerializedSize() - (signatureCount * PER_SIGN_LENGTH);
+          long createAccountBytesSize = PostQuantumTransactions
+              .sizeWithoutSignatures(trx.getInstance().toBuilder().clearRet().build());
           if (createAccountBytesSize > maxCreateAccountTxSize) {
             throw new TooBigTransactionException(String.format(
                 "Too big new account transaction, TxId %s, the size is %d bytes, maxTxSize %d",

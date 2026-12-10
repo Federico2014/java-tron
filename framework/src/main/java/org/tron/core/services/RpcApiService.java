@@ -272,6 +272,7 @@ public class RpcApiService extends RpcService {
     BlockCapsule blockCapsule = new BlockCapsule(block);
     builder.setBlockHeader(block.getBlockHeader());
     builder.setBlockid(ByteString.copyFrom(blockCapsule.getBlockId().getBytes()));
+    builder.setPqProof(block.getPqProof());
     for (int i = 0; i < block.getTransactionsCount(); i++) {
       Transaction transaction = block.getTransactions(i);
       builder.addTransactions(transaction2Extention(transaction));

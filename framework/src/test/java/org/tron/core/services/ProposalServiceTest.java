@@ -1,12 +1,16 @@
 package org.tron.core.services;
 
 import static org.tron.core.Constant.MAX_PROPOSAL_EXPIRE_TIME;
+import static org.tron.core.config.Parameter.ChainConstant.BLOCK_PRODUCED_INTERVAL;
 import static org.tron.core.utils.ProposalUtil.ProposalType.CONSENSUS_LOGIC_OPTIMIZATION;
 import static org.tron.core.utils.ProposalUtil.ProposalType.ENERGY_FEE;
+import static org.tron.core.utils.ProposalUtil.ProposalType.POST_QUANTUM_STAGE;
 import static org.tron.core.utils.ProposalUtil.ProposalType.PROPOSAL_EXPIRE_TIME;
 import static org.tron.core.utils.ProposalUtil.ProposalType.TRANSACTION_FEE;
 import static org.tron.core.utils.ProposalUtil.ProposalType.WITNESS_127_PAY_PER_BLOCK;
 
+import com.google.protobuf.ByteString;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
@@ -17,11 +21,18 @@ import org.junit.Test;
 import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
 import org.tron.common.parameter.CommonParameter;
+import org.tron.core.capsule.AccountCapsule;
+import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.ProposalCapsule;
+import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.config.args.Args;
+import org.tron.core.consensus.ProposalController;
 import org.tron.core.consensus.ProposalService;
+import org.tron.core.db2.ISession;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.core.utils.ProposalUtil.ProposalType;
+import org.tron.protos.Protocol.Account;
+import org.tron.protos.Protocol.PqWitnessKey;
 import org.tron.protos.Protocol.Proposal;
 
 @Slf4j
@@ -62,6 +73,9 @@ public class ProposalServiceTest extends BaseTest {
     Assert.assertFalse(result);
     //
     for (ProposalType proposalType : ProposalType.values()) {
+      if (proposalType == POST_QUANTUM_STAGE) {
+        continue;
+      }
       if (proposalType == WITNESS_127_PAY_PER_BLOCK) {
         proposal = Proposal.newBuilder().putParameters(proposalType.getCode(), 16160).build();
       } else {
@@ -70,6 +84,61 @@ public class ProposalServiceTest extends BaseTest {
       proposalCapsule = new ProposalCapsule(proposal);
       result = ProposalService.process(dbManager, proposalCapsule);
       Assert.assertTrue(result);
+    }
+  }
+
+  @Test
+  public void testPostQuantumActivationRequiresFork() {
+    DynamicPropertiesStore properties = dbManager.getDynamicPropertiesStore();
+    long previousMultiSign = properties.getAllowMultiSign();
+    long previousTime = properties.getLatestBlockHeaderTimestamp();
+    try {
+      properties.saveAllowMultiSign(1);
+      properties.saveLatestBlockHeaderTimestamp(0);
+      Proposal proposal = Proposal.newBuilder().putParameters(POST_QUANTUM_STAGE.getCode(), 1)
+          .build();
+      long previousStage = properties.getPostQuantumStage();
+      Assert.assertFalse(ProposalService.process(dbManager, new ProposalCapsule(proposal)));
+      Assert.assertEquals(previousStage, properties.getPostQuantumStage());
+    } finally {
+      properties.saveAllowMultiSign(previousMultiSign);
+      properties.saveLatestBlockHeaderTimestamp(previousTime);
+    }
+  }
+
+  @Test
+  public void testXmssProposalUsesMaintenanceBlockSlot() throws Exception {
+    DynamicPropertiesStore properties = dbManager.getDynamicPropertiesStore();
+    long genesisTime = chainBaseManager.getGenesisBlock().getTimeStamp();
+    long activationSlot = (1_700_000_000_000L - genesisTime) / BLOCK_PRODUCED_INTERVAL + 2;
+    long activationTime = genesisTime + activationSlot * BLOCK_PRODUCED_INTERVAL;
+    ByteString witness = ByteString.copyFrom(new byte[21]);
+    try (ISession ignored = dbManager.getRevokingStore().buildSession()) {
+      properties.saveAllowMultiSign(1);
+      properties.savePostQuantumStage(PostQuantumTransactions.AGGREGATE_STAGE);
+      properties.saveLatestBlockHeaderTimestamp(activationTime - BLOCK_PRODUCED_INTERVAL);
+      properties.statsByVersion(ForkBlockVersionEnum.VERSION_POST_QUANTUM.getValue(),
+          new byte[]{1});
+      dbManager.getWitnessScheduleStore().saveActiveWitnesses(Collections.singletonList(witness));
+      dbManager.getAccountStore().put(witness.toByteArray(), new AccountCapsule(Account.newBuilder()
+          .setAddress(witness)
+          .setNextPqWitnessKey(PqWitnessKey.newBuilder().setActivationSlot(activationSlot)
+              .setPublicKey(ByteString.copyFrom(new byte[32])))
+          .build()));
+      ProposalCapsule proposal = new ProposalCapsule(Proposal.newBuilder().setProposalId(1)
+          .setExpirationTime(activationTime).addApprovals(witness)
+          .putParameters(POST_QUANTUM_STAGE.getCode(), PostQuantumTransactions.XMSS_STAGE)
+          .build());
+      properties.saveLatestProposalNum(1);
+      properties.saveNextMaintenanceTime(activationTime);
+      dbManager.getProposalStore().put(proposal.createDbKey(), proposal);
+
+      Assert.assertFalse(ProposalService.process(dbManager, proposal));
+      ProposalController.createInstance(dbManager).processProposals(activationTime);
+
+      Assert.assertEquals(PostQuantumTransactions.XMSS_STAGE, properties.getPostQuantumStage());
+      Assert.assertEquals(Proposal.State.APPROVED,
+          dbManager.getProposalStore().get(proposal.createDbKey()).getState());
     }
   }
 

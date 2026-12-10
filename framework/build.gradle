@@ -53,6 +53,7 @@ dependencies {
     }
 
     testImplementation group: 'org.springframework', name: 'spring-test', version: "${springVersion}"
+    testImplementation 'com.github.Federico2014:lean-pq-bindings:10f723c'
     testImplementation 'com.google.code.gson:gson:2.14.0'
     testImplementation('org.apache.httpcomponents:httpclient:4.5.13') {
         exclude group: 'commons-codec', module: 'commons-codec' // provided by :common
@@ -142,6 +143,7 @@ def configureTestTask = { Task t ->
     t.maxParallelForks = Math.max(1, Math.min(4, Runtime.runtime.availableProcessors()))
     t.systemProperty 'runPrecompileBenchmark',
             System.getProperty('runPrecompileBenchmark', 'false')
+    t.systemProperty 'runPqCapacityTest', System.getProperty('runPqCapacityTest', 'false')
     t.doFirst {
         t.forkEvery = 100
         // Fresh-JVM startup tests must use production resources, including logback.xml.

@@ -192,12 +192,28 @@ public class UtilMockTest  {
     // "transactions" is present only when non-empty; parity verified in
     // testPrintBlockToJSONTransactionsKeyMatchesLegacyImpl.
     protoFieldToJsonKey.put("transactions", "transactions");
+    protoFieldToJsonKey.put("pq_proof", "pq_proof");
 
     for (Descriptors.FieldDescriptor f : Protocol.Block.getDescriptor().getFields()) {
       Assert.assertTrue(
           "Block proto field '" + f.getName() + "' is not handled by printBlockToJSON. "
               + "If you added a new top-level field, extend printBlockToJSON and this test.",
           protoFieldToJsonKey.containsKey(f.getName()));
+    }
+  }
+
+  @Test
+  public void testPrintBlockToJSONPreservesProofBytesAndOmitsEmptyProof() {
+    Protocol.Block empty = new BlockCapsule(1, Sha256Hash.ZERO_HASH, 3000,
+        Sha256Hash.ZERO_HASH.getByteString()).getInstance();
+    Protocol.Block withProof = empty.toBuilder()
+        .setPqProof(ByteString.copyFrom(new byte[] {0x01, (byte) 0xff})).build();
+    for (boolean visible : new boolean[] {false, true}) {
+      Assert.assertFalse(Util.printBlockToJSON(empty, visible).containsKey("pq_proof"));
+      JSONObject legacy = JSONObject.parseObject(JsonFormat.printToString(withProof, visible));
+      Assert.assertEquals("01ff", legacy.getString("pq_proof"));
+      Assert.assertEquals(legacy.getString("pq_proof"),
+          Util.printBlockToJSON(withProof, visible).getString("pq_proof"));
     }
   }
 

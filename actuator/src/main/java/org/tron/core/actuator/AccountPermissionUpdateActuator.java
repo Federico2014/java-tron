@@ -4,13 +4,18 @@ import static java.util.stream.Collectors.toList;
 
 import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
+import org.tron.common.crypto.PostQuantum;
 import org.tron.common.utils.DecodeUtil;
 import org.tron.common.utils.StringUtil;
 import org.tron.core.capsule.AccountCapsule;
+import org.tron.core.capsule.PostQuantumTransactions;
+import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.TransactionResultCapsule;
 import org.tron.core.exception.BalanceInsufficientException;
 import org.tron.core.exception.ContractExeException;
@@ -50,6 +55,8 @@ public class AccountPermissionUpdateActuator extends AbstractActuator {
       account.updatePermissions(accountPermissionUpdateContract.getOwner(),
           accountPermissionUpdateContract.getWitness(),
           accountPermissionUpdateContract.getActivesList());
+      PostQuantumWitness.applyRegistration(chainBaseManager, account,
+          accountPermissionUpdateContract);
       accountStore.put(ownerAddress, account);
 
       adjustBalance(accountStore, ownerAddress, -fee);
@@ -94,6 +101,12 @@ public class AccountPermissionUpdateActuator extends AbstractActuator {
     }
 
     long weightSum = 0;
+    boolean pq = PostQuantumTransactions.hasPqKeys(permission);
+    if (pq && (dynamicStore.getPostQuantumStage() < PostQuantumTransactions.RAW_STAGE
+        || permission.getType() == PermissionType.Witness)) {
+      throw new ContractValidateException("leanSPHINCS permission is not enabled");
+    }
+    Set<ByteString> pqKeys = new HashSet<>();
     List<ByteString> addressList = permission.getKeysList()
         .stream()
         .map(x -> x.getAddress())
@@ -104,6 +117,10 @@ public class AccountPermissionUpdateActuator extends AbstractActuator {
           "address should be distinct in permission " + permission.getType());
     }
     for (Key key : permission.getKeysList()) {
+      if (pq && (key.getLeanSphincsPublicKey().size() != PostQuantum.PUBLIC_KEY_BYTES
+          || !pqKeys.add(key.getLeanSphincsPublicKey()))) {
+        throw new ContractValidateException("leanSPHINCS keys must be distinct and not mixed");
+      }
       if (!DecodeUtil.addressValid(key.getAddress().toByteArray())) {
         throw new ContractValidateException("key is not a validate address");
       }
@@ -209,6 +226,23 @@ public class AccountPermissionUpdateActuator extends AbstractActuator {
     Permission owner = accountPermissionUpdateContract.getOwner();
     Permission witness = accountPermissionUpdateContract.getWitness();
     List<Permission> actives = accountPermissionUpdateContract.getActivesList();
+    if (dynamicStore.getPostQuantumStage() >= PostQuantumTransactions.RAW_STAGE) {
+      boolean oldPqOwner = PostQuantumTransactions.hasPqKeys(accountCapsule.getPermissionById(0));
+      boolean newPqOwner = PostQuantumTransactions.hasPqKeys(owner);
+      if ((oldPqOwner || newPqOwner) && (tx == null
+          || tx.getInstance().getRawData().getContract(0).getPermissionId() != 0)) {
+        throw new ContractValidateException("A leanSPHINCS owner update requires the owner");
+      }
+      if (oldPqOwner && !newPqOwner) {
+        throw new ContractValidateException("Cannot downgrade a leanSPHINCS owner");
+      }
+      if (newPqOwner
+          && actives.stream().anyMatch(p -> !PostQuantumTransactions.hasPqKeys(p))) {
+        throw new ContractValidateException("leanSPHINCS owner requires leanSPHINCS actives");
+      }
+    }
+    PostQuantumWitness.validateRegistration(chainBaseManager, accountCapsule,
+        accountPermissionUpdateContract, tx);
 
     if (owner.getType() != PermissionType.Owner) {
       throw new ContractValidateException("owner permission type is error");

@@ -17,6 +17,7 @@ import ch.qos.logback.core.read.ListAppender;
 import java.text.ParseException;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -63,6 +64,7 @@ public class ManagerAutoStopTest {
 
   @Before
   public void attachLog() {
+    dbLog.list = Collections.synchronizedList(dbLog.list);
     dbLog.start();
     dbLogger.addAppender(dbLog);
   }
@@ -195,7 +197,7 @@ public class ManagerAutoStopTest {
     TronError error = ExitManager.findTronError(thrown).orElseThrow(AssertionError::new);
     assertEquals(TronError.ErrCode.AUTO_STOP_PARAMS, error.getErrCode());
     assertEquals(NoSuchElementException.class, error.getCause().getClass());
-    assertTrue(dbLog.list.stream().map(ILoggingEvent::getFormattedMessage).anyMatch(
+    assertTrue(logSnapshot().stream().map(ILoggingEvent::getFormattedMessage).anyMatch(
         "Auto-stop params error: java.util.NoSuchElementException"::equals));
   }
 
@@ -223,10 +225,14 @@ public class ManagerAutoStopTest {
   }
 
   private List<String> previews() {
-    return dbLog.list.stream()
+    return logSnapshot().stream()
         .map(ILoggingEvent::getFormattedMessage)
         .filter(message -> message.startsWith(PREVIEW_PREFIX))
         .collect(Collectors.toList());
+  }
+
+  private List<ILoggingEvent> logSnapshot() {
+    return new ArrayList<>(dbLog.list);
   }
 
   private static String preview(String expression, String head, String... matches) {

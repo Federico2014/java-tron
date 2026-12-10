@@ -165,10 +165,16 @@ public class BlockMsgHandler implements TronMsgHandler {
       return;
     }
 
-    broadcast(new BlockMessage(block));
+    boolean relayAfterApply = tronNetDelegate.shouldRelayAfterApply(block);
+    if (!relayAfterApply) {
+      broadcast(new BlockMessage(block));
+    }
 
     try {
       tronNetDelegate.processBlock(block, false);
+      if (relayAfterApply && tronNetDelegate.containBlockInMainChain(blockId)) {
+        broadcast(new BlockMessage(block));
+      }
       peer.setBlockRcvTime(System.currentTimeMillis());
       witnessProductBlockService.validWitnessProductTwoBlock(block);
 

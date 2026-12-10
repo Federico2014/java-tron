@@ -16,6 +16,7 @@ import org.tron.core.capsule.TransactionResultCapsule;
 import org.tron.core.exception.ContractExeException;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.core.utils.ProposalUtil;
+import org.tron.core.utils.ProposalUtil.ProposalType;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 import org.tron.protos.Protocol.Transaction.Result.code;
 import org.tron.protos.contract.ProposalContract.ProposalCreateContract;
@@ -109,6 +110,10 @@ public class ProposalCreateActuator extends AbstractActuator {
 
     if (contract.getParametersMap().size() == 0) {
       throw new ContractValidateException("This proposal has no parameter.");
+    }
+    if (contract.getParametersMap().containsKey(ProposalType.POST_QUANTUM_STAGE.getCode())
+        && contract.getParametersMap().size() != 1) {
+      throw new ContractValidateException("Post-quantum activation requires a separate proposal");
     }
 
     for (Map.Entry<Long, Long> entry : contract.getParametersMap().entrySet()) {
