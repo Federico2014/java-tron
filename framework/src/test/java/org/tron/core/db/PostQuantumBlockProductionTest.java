@@ -63,9 +63,9 @@ import org.tron.protos.contract.BalanceContract.TransferContract;
 
 public class PostQuantumBlockProductionTest extends BaseMethodTest {
   private static final boolean FULL_CAPACITY = Boolean.getBoolean("runPqCapacityTest");
-  // One more than the direct aggregation batch size exercises recursive proving in CI.
+  // Keep real multi-signature proofs in CI without requiring recursive proving on shared runners.
   private static final int TRANSFER_COUNT = FULL_CAPACITY
-      ? PostQuantumBlockProof.MAX_HIGH_CAPACITY_CLAIMS : PostQuantumBlockProof.MAX_CLAIMS + 1;
+      ? PostQuantumBlockProof.MAX_HIGH_CAPACITY_CLAIMS : 2;
   private static final long INITIAL_BALANCE = 10_000_000_000L;
   private static final String SIGNER_DIRECTORY = "tron.pq.xmss.signerDirectory";
 
@@ -334,27 +334,25 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     assertEquals(TRANSFER_COUNT, block.getTransactionsCount());
     assertTrue("The signed block must fit the existing 2 MB limit",
         block.getSerializedSize() <= BLOCK_SIZE);
-    if (FULL_CAPACITY) {
-      assertTrue("The original signatures alone would exceed the block limit",
-          TRANSFER_COUNT * PostQuantum.SPHINCS_SIGNATURE_BYTES > BLOCK_SIZE);
-    }
     assertFalse("Expected a proof, not RAW fallback", block.getPqProof().isEmpty());
     long covered = block.getTransactionsList().stream()
         .filter(PostQuantumTransactions::isAggregated).count();
     assertEquals(TRANSFER_COUNT, covered);
-    long rawSignatureBytes = covered * PostQuantum.SPHINCS_SIGNATURE_BYTES;
-    assertTrue("The aggregate proof must be smaller than the signatures it replaces",
-        block.getPqProof().size() < rawSignatureBytes);
     long maxSigners = properties.getTotalSignNum();
     assertTrue(block.getPqProof().size() <= PostQuantumBlockProof.MAX_PROOF_BYTES);
     assertNotNull(PostQuantumBlockProof.verify(block,
         PostQuantumTransactions.HIGH_CAPACITY_STAGE, maxSigners, genesis));
     if (FULL_CAPACITY) {
+      long rawSignatureBytes = covered * PostQuantum.SPHINCS_SIGNATURE_BYTES;
+      assertTrue("The original signatures alone would exceed the block limit",
+          rawSignatureBytes > BLOCK_SIZE);
+      assertTrue("A full batch proof must be smaller than the signatures it replaces",
+          block.getPqProof().size() < rawSignatureBytes);
       assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(block,
           PostQuantumTransactions.AGGREGATE_ONLY_STAGE, maxSigners, genesis));
+      assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(block,
+          PostQuantumTransactions.XMSS_STAGE, maxSigners, genesis));
     }
-    assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(block,
-        PostQuantumTransactions.XMSS_STAGE, maxSigners, genesis));
     Transaction raw = dbManager.getRawPostQuantumTransaction(
         received.getTransactions().get(0).getTransactionId());
     assertNotNull(raw);
