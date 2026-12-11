@@ -981,6 +981,20 @@ public class ProposalUtil {
         }
         break;
       }
+      case FORBID_ECDSA_SIGN: {
+        if (!forkController.pass(ForkBlockVersionEnum.VERSION_4_8_3_PQ2)) {
+          throw new ContractValidateException("Bad chain parameter id [FORBID_ECDSA_SIGN]");
+        }
+        if (value != 0 && value != 1) {
+          throw new ContractValidateException(
+              "This value[FORBID_ECDSA_SIGN] is only allowed to be 0 or 1");
+        }
+        if (dynamicPropertiesStore.getForbidEcdsaSign() == value) {
+          throw new ContractValidateException(
+              "[FORBID_ECDSA_SIGN] has been set to " + value + ", no need to propose again");
+        }
+        break;
+      }
       case ALLOW_OPTIMIZE_TVM_STORAGE: {
         if (!forkController.pass(ForkBlockVersionEnum.VERSION_4_8_2_3)) {
           throw new ContractValidateException(
@@ -1168,7 +1182,8 @@ public class ProposalUtil {
     ALLOW_TVM_VOTE_POWER_OPTIMIZATION(103), // 0, 1
     ALLOW_TVM_RESOURCE_OPTIMIZATION(104), // 0, 1
     ALLOW_FN_DSA_512(1000), // 0, 1
-    ALLOW_ML_DSA_44(1001); // 0, 1
+    ALLOW_ML_DSA_44(1001), // 0, 1
+    FORBID_ECDSA_SIGN(1002); // 0, 1
     private long code;
 
     ProposalType(long code) {

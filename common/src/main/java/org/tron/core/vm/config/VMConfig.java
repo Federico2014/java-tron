@@ -45,6 +45,7 @@ public class VMConfig {
     public boolean allowTvmOsaka;
     public boolean allowHardenResourceCalculation;
     public boolean allowFnDsa512;
+    public boolean forbidEcdsaSign;
     public boolean allowMlDsa44;
     public boolean allowStrictEcdsaValidation;
     public boolean allowOptimizeTvmStorageKey;
@@ -354,6 +355,10 @@ public class VMConfig {
 
   public static boolean allowFnDsa512() {
     return current().allowFnDsa512;
+  }
+
+  public static boolean forbidEcdsaSign() {
+    return current().forbidEcdsaSign;
   }
 
   public static boolean allowMlDsa44() {
