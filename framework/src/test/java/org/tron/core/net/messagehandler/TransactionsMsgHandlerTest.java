@@ -616,6 +616,31 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   }
 
   @Test
+  public void testDropsDisabledEcdsaSignaturesBeforeQueueing() throws Exception {
+    ChainBaseManager admission = Mockito.mock(ChainBaseManager.class);
+    DynamicPropertiesStore properties = Mockito.mock(DynamicPropertiesStore.class);
+    Mockito.when(admission.getDynamicPropertiesStore()).thenReturn(properties);
+    Mockito.when(properties.getTotalSignNum()).thenReturn(5);
+    Mockito.when(properties.forbidEcdsaSign()).thenReturn(true);
+    Mockito.when(properties.isAnyPqSchemeAllowed()).thenReturn(true);
+
+    List<Protocol.Transaction> transfers =
+        buildTransferMessage(3).getTransactions().getTransactionsList();
+    Protocol.PQScheme scheme = Protocol.PQScheme.ML_DSA_44;
+    Protocol.PQAuthSig pq = Protocol.PQAuthSig.newBuilder().setScheme(scheme)
+        .setPublicKey(ByteString.copyFrom(new byte[PQSchemeRegistry.getPublicKeyLength(scheme)]))
+        .setSignature(ByteString.copyFrom(new byte[PQSchemeRegistry.getSignatureLength(scheme)]))
+        .build();
+    Protocol.Transaction legacy = withSignatures(transfers.get(0), 65);
+    Protocol.Transaction mixed = withSignatures(transfers.get(1), 65)
+        .toBuilder().addPqAuthSig(pq).build();
+    Protocol.Transaction pqOnly = transfers.get(2).toBuilder().addPqAuthSig(pq).build();
+
+    assertSignatureBatch(Arrays.asList(legacy, mixed, pqOnly), Collections.singletonList(pqOnly),
+        Collections.emptyList(), false, admission);
+  }
+
+  @Test
   public void testMixedSignatureLengths() throws Exception {
     List<Protocol.Transaction> base = buildTransferMessage(3).getTransactions()
         .getTransactionsList();
@@ -1033,6 +1058,13 @@ public class TransactionsMsgHandlerTest extends BaseTest {
   private void assertSignatureBatch(List<Protocol.Transaction> transactions,
       List<Protocol.Transaction> expectedTransfers, List<Protocol.Transaction> expectedContracts,
       boolean rejected) throws Exception {
+    assertSignatureBatch(transactions, expectedTransfers, expectedContracts, rejected,
+        mockChainBaseManagerForAdmission());
+  }
+
+  private void assertSignatureBatch(List<Protocol.Transaction> transactions,
+      List<Protocol.Transaction> expectedTransfers, List<Protocol.Transaction> expectedContracts,
+      boolean rejected, ChainBaseManager admission) throws Exception {
     TransactionsMsgHandler handler = new TransactionsMsgHandler();
     ExecutorService originalPool = null;
     try {
@@ -1041,7 +1073,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
       AdvService advService = Mockito.mock(AdvService.class);
       setField(handler, "tronNetDelegate", delegate);
       setField(handler, "advService", advService);
-      setField(handler, "chainBaseManager", mockChainBaseManagerForAdmission());
+      setField(handler, "chainBaseManager", admission);
 
       ExecutorService pool = Mockito.mock(ExecutorService.class);
       Future<?> submittedTask = Mockito.mock(Future.class);

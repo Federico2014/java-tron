@@ -91,6 +91,8 @@ import org.tron.protos.Protocol.Permission;
 public class PrecompiledContracts {
 
   private static final ECRecover ecRecover = new ECRecover();
+  private static final DisabledSignatureVerification disabledSignatureVerification =
+      new DisabledSignatureVerification();
   private static final Sha256 sha256 = new Sha256();
   private static final Ripempd160 ripempd160 = new Ripempd160();
   private static final Identity identity = new Identity();
@@ -267,6 +269,13 @@ public class PrecompiledContracts {
 
     if (address == null) {
       return identity;
+    }
+    if (VMConfig.forbidEcdsaSign()
+        && (address.equals(ecRecoverAddr)
+            || (VMConfig.allowTvmSolidity059() && (address.equals(batchValidateSignAddr)
+                || address.equals(validateMultiSignAddr)))
+            || (VMConfig.allowTvmOsaka() && address.equals(p256VerifyAddr)))) {
+      return disabledSignatureVerification;
     }
     // 0x0200001a ValidateMultiPQSig is algorithm-agnostic and dispatches per entry,
     // so it is available whenever ANY registered PQ scheme is active. Per-entry
@@ -2531,6 +2540,19 @@ public class PrecompiledContracts {
       }
 
       return Pair.of(true, longTo32Bytes(acquiredResource));
+    }
+  }
+
+  public static final class DisabledSignatureVerification extends PrecompiledContract {
+
+    @Override
+    public long getEnergyForData(byte[] data) {
+      return 0;
+    }
+
+    @Override
+    public Pair<Boolean, byte[]> execute(byte[] data) {
+      return Pair.of(false, EMPTY_BYTE_ARRAY);
     }
   }
 
