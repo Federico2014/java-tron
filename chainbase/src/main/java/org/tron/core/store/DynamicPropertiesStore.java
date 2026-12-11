@@ -269,6 +269,8 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
 
   private static final byte[] ALLOW_ML_DSA_44 = "ALLOW_ML_DSA_44".getBytes();
 
+  private static final byte[] ALLOW_PQ_NEW_ACCOUNT_FEE = "ALLOW_PQ_NEW_ACCOUNT_FEE".getBytes();
+
   private static final byte[] ALLOW_OPTIMIZE_TVM_STORAGE = "ALLOW_OPTIMIZE_TVM_STORAGE".getBytes();
   private static final byte[] ALLOW_OPTIMIZE_TVM_STORAGE_KEY =
       "ALLOW_OPTIMIZE_TVM_STORAGE_KEY".getBytes();
@@ -3159,6 +3161,17 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
 
   public boolean allowMlDsa44() {
     return getAllowMlDsa44() == 1L;
+  }
+
+  public long getAllowPqNewAccountFee() {
+    return Optional.ofNullable(getUnchecked(ALLOW_PQ_NEW_ACCOUNT_FEE))
+        .map(BytesCapsule::getData)
+        .map(ByteArray::toLong)
+        .orElse(0L);
+  }
+
+  public void saveAllowPqNewAccountFee(long value) {
+    this.put(ALLOW_PQ_NEW_ACCOUNT_FEE, new BytesCapsule(ByteArray.fromLong(value)));
   }
 
   /**
