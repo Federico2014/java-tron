@@ -1,6 +1,7 @@
 package org.tron.core.consensus;
 
 import com.google.protobuf.ByteString;
+import java.util.ArrayList;
 import java.util.List;
 import lombok.Getter;
 import lombok.Setter;
@@ -24,15 +25,12 @@ public class ProposalController {
   }
 
 
-  public void processProposals() {
-    processProposals(manager.getDynamicPropertiesStore().getLatestBlockHeaderTimestamp());
-  }
-
-  public void processProposals(long blockTimestamp) {
+  public List<ProposalCapsule> processProposals() {
+    List<ProposalCapsule> pendingActivation = new ArrayList<>();
     long latestProposalNum = manager.getDynamicPropertiesStore().getLatestProposalNum();
     if (latestProposalNum == 0) {
       logger.info("latestProposalNum is 0, return");
-      return;
+      return pendingActivation;
     }
 
     long proposalNum = latestProposalNum;
@@ -65,7 +63,7 @@ public class ProposalController {
 
       long currentTime = manager.getDynamicPropertiesStore().getNextMaintenanceTime();
       if (proposalCapsule.hasExpired(currentTime)) {
-        processProposal(proposalCapsule, blockTimestamp);
+        processProposal(proposalCapsule, pendingActivation);
         proposalNum--;
         continue;
       }
@@ -74,20 +72,19 @@ public class ProposalController {
       logger.info("Proposal has not expired, id:[{}], skip it", proposalCapsule.getID());
     }
     logger.info("Processing proposals done, oldest proposal[{}]", proposalNum);
+    return pendingActivation;
   }
 
   public void processProposal(ProposalCapsule proposalCapsule) {
-    processProposal(proposalCapsule,
-        manager.getDynamicPropertiesStore().getLatestBlockHeaderTimestamp());
+    processProposal(proposalCapsule, new ArrayList<>());
   }
 
-  private void processProposal(ProposalCapsule proposalCapsule, long blockTimestamp) {
+  private void processProposal(ProposalCapsule proposalCapsule,
+      List<ProposalCapsule> pendingActivation) {
     List<ByteString> activeWitnesses = this.manager.getWitnessScheduleStore().getActiveWitnesses();
     if (proposalCapsule.hasMostApprovals(activeWitnesses)) {
-      if (proposalCapsule.getParameters().containsKey(ProposalType.POST_QUANTUM_STAGE.getCode())) {
-        boolean activated = ProposalService.process(manager, proposalCapsule, blockTimestamp);
-        proposalCapsule.setState(activated ? State.APPROVED : State.DISAPPROVED);
-        manager.getProposalStore().put(proposalCapsule.createDbKey(), proposalCapsule);
+      if (proposalCapsule.getParameters().containsKey(ProposalType.ALLOW_POST_QUANTUM.getCode())) {
+        pendingActivation.add(proposalCapsule);
         return;
       }
       logger.info(
@@ -107,6 +104,16 @@ public class ProposalController {
       manager.getProposalStore().put(proposalCapsule.createDbKey(), proposalCapsule);
     }
 
+  }
+
+  public void completePostQuantumActivation(List<ProposalCapsule> proposals,
+      long nextSlotTime, int previousWitnessCount) {
+    for (ProposalCapsule proposal : proposals) {
+      boolean activated = ProposalService.activatePostQuantum(manager, proposal,
+          nextSlotTime, previousWitnessCount);
+      proposal.setState(activated ? State.APPROVED : State.DISAPPROVED);
+      manager.getProposalStore().put(proposal.createDbKey(), proposal);
+    }
   }
 
   public void setDynamicParameters(ProposalCapsule proposalCapsule) {

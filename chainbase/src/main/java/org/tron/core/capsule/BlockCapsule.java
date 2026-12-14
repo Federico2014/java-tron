@@ -193,9 +193,9 @@ public class BlockCapsule implements ProtoCapsule<Block> {
         .clearWitnessSignature().setPqWitnessSignature(ByteString.copyFrom(signature))).build();
   }
 
-  public void verifyPqProof(long stage, long maxSigners, byte[] genesis)
+  public void verifyPqProof(boolean enabled, long maxSigners, byte[] genesis)
       throws ValidateSignatureException {
-    verifiedPqProof = PostQuantumBlockProof.verify(block, stage, maxSigners, genesis);
+    verifiedPqProof = PostQuantumBlockProof.verify(block, enabled, maxSigners, genesis);
   }
 
   public void validateDeferredSignatureShape() throws ValidateSignatureException {
@@ -212,7 +212,7 @@ public class BlockCapsule implements ProtoCapsule<Block> {
   public boolean validateSignature(DynamicPropertiesStore properties, AccountStore accounts,
       byte[] genesis, long genesisTime) throws ValidateSignatureException {
     BlockHeader header = block.getBlockHeader();
-    if (properties.getPostQuantumStage() < PostQuantumTransactions.XMSS_STAGE) {
+    if (!properties.allowPostQuantum()) {
       return validateSignature(properties, accounts);
     }
     long slot = PostQuantumWitness.slot(getTimeStamp(), genesisTime);
@@ -226,7 +226,7 @@ public class BlockCapsule implements ProtoCapsule<Block> {
   public boolean validateSignature(DynamicPropertiesStore dynamicPropertiesStore,
       AccountStore accountStore) throws ValidateSignatureException {
     if (!block.getBlockHeader().getPqWitnessSignature().isEmpty()
-        || dynamicPropertiesStore.getPostQuantumStage() >= PostQuantumTransactions.XMSS_STAGE) {
+        || dynamicPropertiesStore.allowPostQuantum()) {
       throw new ValidateSignatureException("Invalid leanXMSS stage or missing chain context");
     }
     try {

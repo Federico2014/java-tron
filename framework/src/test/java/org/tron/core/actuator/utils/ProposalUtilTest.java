@@ -23,7 +23,6 @@ import org.tron.common.utils.ByteArray;
 import org.tron.common.utils.ForkController;
 import org.tron.core.Constant;
 import org.tron.core.capsule.BytesCapsule;
-import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.config.Parameter;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
@@ -1043,50 +1042,34 @@ public class ProposalUtilTest extends BaseTest {
   }
 
   @Test
-  public void aggregateOnlyStageRequiresNewForkAndPreviousStage() throws Exception {
+  public void postQuantumActivationRequiresForkAndOnlyAllowsOffToOn() throws Exception {
     DynamicPropertiesStore properties = mock(DynamicPropertiesStore.class);
     ForkController forks = mock(ForkController.class);
     when(properties.getAllowMultiSign()).thenReturn(1L);
-    when(properties.getPostQuantumStage()).thenReturn(PostQuantumTransactions.XMSS_STAGE);
+    long proposal = ProposalType.ALLOW_POST_QUANTUM.getCode();
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(properties, forks, proposal, 1));
     when(forks.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)).thenReturn(true);
-    long proposal = ProposalType.POST_QUANTUM_STAGE.getCode();
-    long stage = PostQuantumTransactions.AGGREGATE_ONLY_STAGE;
+    ProposalUtil.validator(properties, forks, proposal, 1);
     assertThrows(ContractValidateException.class,
-        () -> ProposalUtil.validator(properties, forks, proposal, stage));
-    when(forks.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_AGGREGATE_ONLY)).thenReturn(true);
-    ProposalUtil.validator(properties, forks, proposal, stage);
-    when(properties.getPostQuantumStage()).thenReturn(PostQuantumTransactions.AGGREGATE_STAGE);
+        () -> ProposalUtil.validator(properties, forks, proposal, 0));
     assertThrows(ContractValidateException.class,
-        () -> ProposalUtil.validator(properties, forks, proposal, stage));
-  }
-
-  @Test
-  public void highCapacityStageRequiresNewForkAndAggregateOnlyStage() throws Exception {
-    DynamicPropertiesStore properties = mock(DynamicPropertiesStore.class);
-    ForkController forks = mock(ForkController.class);
-    when(properties.getAllowMultiSign()).thenReturn(1L);
-    when(properties.getPostQuantumStage()).thenReturn(PostQuantumTransactions.AGGREGATE_ONLY_STAGE);
-    when(forks.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)).thenReturn(true);
-    long proposal = ProposalType.POST_QUANTUM_STAGE.getCode();
-    long stage = PostQuantumTransactions.HIGH_CAPACITY_STAGE;
+        () -> ProposalUtil.validator(properties, forks, proposal, 5));
+    when(properties.allowPostQuantum()).thenReturn(true);
     assertThrows(ContractValidateException.class,
-        () -> ProposalUtil.validator(properties, forks, proposal, stage));
-    when(forks.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_HIGH_CAPACITY)).thenReturn(true);
-    ProposalUtil.validator(properties, forks, proposal, stage);
-    when(properties.getPostQuantumStage()).thenReturn(PostQuantumTransactions.XMSS_STAGE);
-    assertThrows(ContractValidateException.class,
-        () -> ProposalUtil.validator(properties, forks, proposal, stage));
+        () -> ProposalUtil.validator(properties, forks, proposal, 1));
   }
 
   @Test
   public void blockVersionCheck() {
-    Assert.assertEquals(43, Parameter.ChainConstant.BLOCK_VERSION);
+    Assert.assertEquals(41, Parameter.ChainConstant.BLOCK_VERSION);
     Assert.assertEquals(39, ForkBlockVersionEnum.VERSION_4_8_2_4.getValue());
     Assert.assertEquals(40, ForkBlockVersionEnum.VERSION_4_8_3.getValue());
-    Assert.assertEquals(41, ForkBlockVersionEnum.VERSION_POST_QUANTUM.getValue());
-    Assert.assertEquals(42, ForkBlockVersionEnum.VERSION_POST_QUANTUM_AGGREGATE_ONLY.getValue());
+    Assert.assertNull(ForkBlockVersionEnum.getForkBlockVersionEnum(42));
+    Assert.assertNull(ForkBlockVersionEnum.getForkBlockVersionEnum(43));
+    Assert.assertNull(ForkBlockVersionEnum.getForkBlockVersionEnum(44));
     Assert.assertEquals(Parameter.ChainConstant.BLOCK_VERSION,
-        ForkBlockVersionEnum.VERSION_POST_QUANTUM_HIGH_CAPACITY.getValue());
+        ForkBlockVersionEnum.VERSION_POST_QUANTUM.getValue());
     // The previous hard fork stays strictly below the advertised block version.
     Assert.assertTrue("VERSION_4_8_2_4 must be below BLOCK_VERSION",
         ForkBlockVersionEnum.VERSION_4_8_2_4.getValue() < Parameter.ChainConstant.BLOCK_VERSION);

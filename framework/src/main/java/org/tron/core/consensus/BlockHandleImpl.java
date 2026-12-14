@@ -10,7 +10,6 @@ import org.tron.consensus.base.BlockHandle;
 import org.tron.consensus.base.Param.Miner;
 import org.tron.consensus.base.State;
 import org.tron.core.capsule.BlockCapsule;
-import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.db.Manager;
 import org.tron.core.net.TronNetService;
 import org.tron.core.net.message.adv.BlockMessage;
@@ -51,8 +50,7 @@ public class BlockHandleImpl implements BlockHandle {
     try {
       consensus.receiveBlock(blockCapsule);
       BlockMessage blockMessage = new BlockMessage(blockCapsule);
-      if (manager.getDynamicPropertiesStore().getPostQuantumStage()
-          >= PostQuantumTransactions.RAW_STAGE) {
+      if (manager.getDynamicPropertiesStore().allowPostQuantum()) {
         manager.pushBlock(blockCapsule);
         tronNetService.broadcast(blockMessage);
       } else {

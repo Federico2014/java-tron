@@ -259,7 +259,7 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
 
   private static final byte[] ALLOW_STRICT_ECDSA_VALIDATION =
       "ALLOW_STRICT_ECDSA_VALIDATION".getBytes();
-  private static final byte[] POST_QUANTUM_STAGE = "POST_QUANTUM_STAGE".getBytes(UTF_8);
+  private static final byte[] ALLOW_POST_QUANTUM = "ALLOW_POST_QUANTUM".getBytes(UTF_8);
 
   private static final byte[] CLOSE_EXCHANGE = "CLOSE_EXCHANGE".getBytes();
 
@@ -3116,13 +3116,13 @@ public class DynamicPropertiesStore extends TronStoreWithRevoking<BytesCapsule> 
     return getAllowStrictEcdsaValidation() == 1L;
   }
 
-  public long getPostQuantumStage() {
-    return Optional.ofNullable(getUnchecked(POST_QUANTUM_STAGE))
-        .map(BytesCapsule::getData).map(ByteArray::toLong).orElse(0L);
+  public boolean allowPostQuantum() {
+    return Optional.ofNullable(getUnchecked(ALLOW_POST_QUANTUM))
+        .map(BytesCapsule::getData).map(ByteArray::toLong).orElse(0L) == 1;
   }
 
-  public void savePostQuantumStage(long stage) {
-    put(POST_QUANTUM_STAGE, new BytesCapsule(ByteArray.fromLong(stage)));
+  public void enablePostQuantum() {
+    put(ALLOW_POST_QUANTUM, new BytesCapsule(ByteArray.fromLong(1)));
   }
 
   public void saveTurkishKeyMigrationDone(long num) {

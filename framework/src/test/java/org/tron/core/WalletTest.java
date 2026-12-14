@@ -72,6 +72,7 @@ import org.tron.core.capsule.TransactionResultCapsule;
 import org.tron.core.capsule.VotesCapsule;
 import org.tron.core.capsule.WitnessCapsule;
 import org.tron.core.config.args.Args;
+import org.tron.core.db2.ISession;
 import org.tron.core.db2.core.Chainbase;
 import org.tron.core.exception.ContractExeException;
 import org.tron.core.exception.ContractValidateException;
@@ -1157,23 +1158,19 @@ public class WalletTest extends BaseTest {
 
   @Test
   public void testGetChainParameters() {
-    long originalStage = dbManager.getDynamicPropertiesStore().getPostQuantumStage();
-    try {
-      dbManager.getDynamicPropertiesStore().savePostQuantumStage(0);
+    try (ISession ignored = dbManager.getRevokingStore().buildSession()) {
       Protocol.ChainParameters params = wallet.getChainParameters();
-      // Two extra energy metrics; the post-quantum stage is omitted until enabled.
+      // Two extra energy metrics; the post-quantum flag is omitted until enabled.
       Assert.assertEquals(ProposalType.values().length + 1, params.getChainParameterCount());
       Assert.assertFalse(params.getChainParameterList().stream()
-          .anyMatch(parameter -> "getPostQuantumStage".equals(parameter.getKey())));
+          .anyMatch(parameter -> "getAllowPostQuantum".equals(parameter.getKey())));
 
-      dbManager.getDynamicPropertiesStore().savePostQuantumStage(1);
+      dbManager.getDynamicPropertiesStore().enablePostQuantum();
       params = wallet.getChainParameters();
       Assert.assertEquals(ProposalType.values().length + 2, params.getChainParameterCount());
       Assert.assertEquals(1L, params.getChainParameterList().stream()
-          .filter(parameter -> "getPostQuantumStage".equals(parameter.getKey()))
+          .filter(parameter -> "getAllowPostQuantum".equals(parameter.getKey()))
           .findFirst().orElseThrow(AssertionError::new).getValue());
-    } finally {
-      dbManager.getDynamicPropertiesStore().savePostQuantumStage(originalStage);
     }
   }
 

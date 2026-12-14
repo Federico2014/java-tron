@@ -38,7 +38,6 @@ import org.tron.common.utils.ReflectUtils;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.Constant;
-import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.P2pException;
@@ -855,7 +854,7 @@ public class TransactionsMsgHandlerTest extends BaseTest {
       ChainBaseManager chain = Mockito.mock(ChainBaseManager.class);
       DynamicPropertiesStore properties = Mockito.mock(DynamicPropertiesStore.class);
       Mockito.when(chain.getDynamicPropertiesStore()).thenReturn(properties);
-      Mockito.when(properties.getPostQuantumStage()).thenReturn(PostQuantumTransactions.RAW_STAGE);
+      Mockito.when(properties.allowPostQuantum()).thenReturn(true);
       Mockito.when(properties.getTotalSignNum()).thenReturn(1);
       setField(handler, "chainBaseManager", chain);
       String reason = MetricLabels.Counter.TX_REJECT_INVALID_PQ_ENVELOPE;

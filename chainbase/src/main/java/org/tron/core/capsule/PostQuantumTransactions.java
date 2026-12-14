@@ -19,11 +19,6 @@ import org.tron.protos.Protocol.Transaction.Contract;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 
 public final class PostQuantumTransactions {
-  public static final long RAW_STAGE = 1;
-  public static final long AGGREGATE_STAGE = 2;
-  public static final long XMSS_STAGE = 3;
-  public static final long AGGREGATE_ONLY_STAGE = 4;
-  public static final long HIGH_CAPACITY_STAGE = 5;
   private static final int SIGNATURE_WIRE_SIZE =
       CodedOutputStream.computeTagSize(Transaction.PQ_SIGNATURES_FIELD_NUMBER)
           + CodedOutputStream.computeUInt32SizeNoTag(PostQuantum.SPHINCS_SIGNATURE_BYTES)
@@ -68,17 +63,17 @@ public final class PostQuantumTransactions {
     return PostQuantum.digest("sphincs-transaction", genesis, tx.getTransactionId().getBytes());
   }
 
-  public static void validateShape(Transaction tx, long stage, long maxSigners,
+  public static void validateShape(Transaction tx, boolean enabled, long maxSigners,
       boolean allowAggregated) throws ValidateSignatureException {
     if (!hasFields(tx)) {
       return;
     }
     int count = tx.getRawData().getPqSignersCount();
-    if (stage < RAW_STAGE || tx.getRawData().getContractCount() != 1
+    if (!enabled || tx.getRawData().getContractCount() != 1
         || tx.getRawData().getContract(0).getType() == ContractType.ShieldedTransferContract
         || count == 0 || count > maxSigners || tx.getSignatureCount() != 0
         || (tx.getPqSignaturesCount() != count
-            && !(allowAggregated && stage >= AGGREGATE_STAGE && isAggregated(tx)))) {
+            && !(allowAggregated && isAggregated(tx)))) {
       throw new ValidateSignatureException("Invalid post-quantum transaction envelope");
     }
     ByteString previous = null;
@@ -106,8 +101,7 @@ public final class PostQuantumTransactions {
   public static void validateForPacking(TransactionCapsule capsule, AccountStore accounts,
       DynamicPropertiesStore properties, byte[] genesis, PostQuantumBlockProof.Prepared prepared)
       throws ValidateSignatureException {
-    long stage = properties.getPostQuantumStage();
-    boolean covered = stage >= AGGREGATE_ONLY_STAGE && prepared.isForStage(stage)
+    boolean covered = properties.allowPostQuantum()
         && prepared.coversRaw(capsule.getInstance());
     validate(capsule, accounts, properties, genesis, covered);
   }
@@ -116,16 +110,15 @@ public final class PostQuantumTransactions {
       DynamicPropertiesStore properties, byte[] genesis, boolean covered)
       throws ValidateSignatureException {
     Transaction tx = capsule.getInstance();
-    long stage = properties.getPostQuantumStage();
     if (!hasFields(tx)) {
-      if (stage >= RAW_STAGE) {
+      if (properties.allowPostQuantum()) {
         // A permission can change in the same block, after legacy parallel verification.
         capsule.setVerified(false);
       }
       capsule.validateSignature(accounts, properties);
       return;
     }
-    validateShape(tx, stage, properties.getTotalSignNum(), covered);
+    validateShape(tx, properties.allowPostQuantum(), properties.getTotalSignNum(), covered);
     Contract contract = tx.getRawData().getContract(0);
     AccountCapsule owner = accounts.get(capsule.getOwnerAddress());
     Permission permission = owner == null ? null : owner.getPermissionById(
@@ -146,7 +139,7 @@ public final class PostQuantumTransactions {
   public static long rawWeight(TransactionCapsule tx, Permission permission, byte[] genesis,
       DynamicPropertiesStore properties, List<ByteString> approved)
       throws ValidateSignatureException {
-    validateShape(tx.getInstance(), properties.getPostQuantumStage(),
+    validateShape(tx.getInstance(), properties.allowPostQuantum(),
         properties.getTotalSignNum(), false);
     return verifiedWeight(tx, permission, genesis, false, approved);
   }

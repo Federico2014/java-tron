@@ -1,9 +1,7 @@
 package org.tron.core.consensus;
 
 import java.util.Map;
-import java.util.function.BooleanSupplier;
 import lombok.extern.slf4j.Slf4j;
-import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
@@ -23,17 +21,6 @@ import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 public class ProposalService extends ProposalUtil {
 
   public static boolean process(Manager manager, ProposalCapsule proposalCapsule) {
-    return process(manager, proposalCapsule,
-        () -> PostQuantumWitness.allActiveWitnessesReady(manager.getChainBaseManager()));
-  }
-
-  static boolean process(Manager manager, ProposalCapsule proposalCapsule, long blockTimestamp) {
-    return process(manager, proposalCapsule, () -> PostQuantumWitness.allActiveWitnessesReady(
-        manager.getChainBaseManager(), blockTimestamp));
-  }
-
-  private static boolean process(Manager manager, ProposalCapsule proposalCapsule,
-      BooleanSupplier witnessesReady) {
     Map<Long, Long> map = proposalCapsule.getInstance().getParametersMap();
     boolean find = true;
     for (Map.Entry<Long, Long> entry : map.entrySet()) {
@@ -454,33 +441,30 @@ public class ProposalService extends ProposalUtil {
               .saveAllowTvmResourceOptimization(entry.getValue());
           break;
         }
-        case POST_QUANTUM_STAGE: {
-          long requested = entry.getValue();
-          if (manager.getChainBaseManager().getForkController()
-                  .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)
-              && manager.getDynamicPropertiesStore().getAllowMultiSign() == 1
-              && requested == manager.getDynamicPropertiesStore().getPostQuantumStage() + 1
-              && requested <= PostQuantumTransactions.HIGH_CAPACITY_STAGE
-              && (requested != PostQuantumTransactions.AGGREGATE_ONLY_STAGE
-                  || manager.getChainBaseManager().getForkController()
-                      .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_AGGREGATE_ONLY))
-              && (requested != PostQuantumTransactions.HIGH_CAPACITY_STAGE
-                  || manager.getChainBaseManager().getForkController()
-                      .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_HIGH_CAPACITY))
-              && (requested != PostQuantumTransactions.XMSS_STAGE
-                  || witnessesReady.getAsBoolean())) {
-            manager.getDynamicPropertiesStore().savePostQuantumStage(requested);
-          } else {
-            find = false;
-          }
-          break;
-        }
         default:
           find = false;
           break;
       }
     }
     return find;
+  }
+
+  static boolean activatePostQuantum(Manager manager, ProposalCapsule proposal,
+      long nextSlotTime, int previousWitnessCount) {
+    Map<Long, Long> parameters = proposal.getParameters();
+    DynamicPropertiesStore properties = manager.getDynamicPropertiesStore();
+    if (parameters.size() != 1
+        || !Long.valueOf(1).equals(parameters.get(ProposalType.ALLOW_POST_QUANTUM.getCode()))
+        || !manager.getChainBaseManager().getForkController()
+            .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)
+        || properties.getAllowMultiSign() != 1 || properties.allowPostQuantum()
+        || manager.getWitnessScheduleStore().getActiveWitnesses().size() < previousWitnessCount
+        || !PostQuantumWitness.allActiveWitnessesReady(manager.getChainBaseManager(),
+            nextSlotTime)) {
+      return false;
+    }
+    properties.enablePostQuantum();
+    return true;
   }
 
 }

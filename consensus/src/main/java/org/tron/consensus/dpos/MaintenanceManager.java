@@ -21,6 +21,7 @@ import org.tron.consensus.ConsensusDelegate;
 import org.tron.consensus.pbft.PbftManager;
 import org.tron.core.capsule.AccountCapsule;
 import org.tron.core.capsule.BlockCapsule;
+import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.VotesCapsule;
 import org.tron.core.capsule.WitnessCapsule;
 import org.tron.core.store.DelegationStore;
@@ -63,7 +64,9 @@ public class MaintenanceManager {
       if (blockNum != 1) {
         updateWitnessValue(beforeWitness);
         beforeMaintenanceTime = nextMaintenanceTime;
-        doMaintenance();
+        long firstSlotTime = PostQuantumWitness.firstSlotAfterMaintenance(blockTime,
+            dposService.getGenesisBlockTime(), consensusDelegate.getMaintenanceSkipSlots());
+        doMaintenance(firstSlotTime);
         updateWitnessValue(currentWitness);
       }
       consensusDelegate.updateNextMaintenanceTime(blockTime);
@@ -87,6 +90,10 @@ public class MaintenanceManager {
   }
 
   public void doMaintenance() {
+    doMaintenance(consensusDelegate.getLatestBlockHeaderTimestamp());
+  }
+
+  private void doMaintenance(long firstSlotTime) {
     VotesStore votesStore = consensusDelegate.getVotesStore();
 
     tryRemoveThePowerOfTheGr();
@@ -126,7 +133,7 @@ public class MaintenanceManager {
             witnessCapsule.getVoteCount());
       });
 
-      dposService.updateWitness(newWitnessAddressList);
+      dposService.updateWitness(newWitnessAddressList, firstSlotTime);
 
       incentiveManager.reward(newWitnessAddressList);
 

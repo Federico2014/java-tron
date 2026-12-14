@@ -111,7 +111,7 @@ public class ProposalCreateActuator extends AbstractActuator {
     if (contract.getParametersMap().size() == 0) {
       throw new ContractValidateException("This proposal has no parameter.");
     }
-    if (contract.getParametersMap().containsKey(ProposalType.POST_QUANTUM_STAGE.getCode())
+    if (contract.getParametersMap().containsKey(ProposalType.ALLOW_POST_QUANTUM.getCode())
         && contract.getParametersMap().size() != 1) {
       throw new ContractValidateException("Post-quantum activation requires a separate proposal");
     }

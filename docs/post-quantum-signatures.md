@@ -6,26 +6,21 @@ validated on a multi-node testnet. PBFT still uses its existing signatures.
 
 ## Activation
 
-Witness fork version 41 and multisig support must be active before using proposal
-parameter 105. Apply separate proposals in order:
+After fork version 41 passes, witnesses can register leanXMSS keys while
+blocks still use legacy signatures. Ordinary accounts cannot migrate to
+leanSPHINCS until proposal parameter 105 is enabled.
 
-| Value | Effect |
-| --- | --- |
-| 1 | Register and rotate leanXMSS witness keys; authorize ordinary transactions using RAW leanSPHINCS signatures. |
-| 2 | Additionally accept block-local leanSPHINCS proofs. RAW remains valid. |
-| 3 | Require one leanXMSS signature per DPoS block. All currently scheduled witnesses must have a usable key. |
-| 4 | Require all leanSPHINCS block transactions to be covered by one proof, with at most 300 total claims. Requires witness fork version 42. |
-| 5 | Increase the per-block cap to 512 claims. Requires witness fork version 43. The block interval and byte limits are unchanged. |
+Submit one separate proposal with `105=1`. Multisig must already be enabled.
+The maintenance block is validated under its parent's rules. After maintenance
+selects the new schedule, activation requires a nonempty schedule that has not
+shrunk and a usable XMSS key for every scheduled witness at the first slot
+after maintenance. An unsuccessful proposal does not enable the feature.
+Subsequent blocks require XMSS signatures; existing ECDSA transaction
+permissions remain valid until the account elects to migrate. There is no
+governance transition back to `0`.
 
-This build emits witness fork version 43. When it passes, the fork controller
-can also mark versions 41 and 42 as passed. The version thresholds do not
-guarantee a waiting period between stages; proposal 105 still advances one
-stage per proposal.
-
-Stage 3 checks the scheduled witnesses' key readiness at the maintenance
-block's slot. Later elections filter out candidates without an active XMSS
-key. A deployment should verify that enough eligible witnesses are available
-before activation; the current election can produce a shorter schedule.
+After activation, elections filter out candidates without usable XMSS keys.
+If the filtered schedule would shrink, keep the existing schedule.
 
 A permission contains either legacy keys or leanSPHINCS keys. A leanSPHINCS
 owner cannot downgrade to legacy authorization or retain legacy active
@@ -75,16 +70,12 @@ multisig fees are independent of RAW versus aggregate representation.
 The gRPC `BlockExtention` response includes the complete proof in `pq_proof`
 when present in the original block, including entries in block lists.
 
-The producer runs at most one proving job at a time on a background worker.
-In stages 2 and 3, it may use RAW when a proof is unavailable and can aggregate
-at most 128 claims. In stages 4 and 5, the worker may prepare the next batch
-while one proof is already ready, and keeps at most two ready proofs locally. Each block
-still carries at most one proof. The prover groups up to 128 claims per
-child and recursively combines the children into the single wire proof.
-RAW signatures are still used for transaction admission and gossip. In stages
-4 and 5 they are never included in blocks: if a proof is not ready or cannot
-be included as a whole, the producer can still publish a block without
-leanSPHINCS transactions. The limits remain
+The producer runs at most one proving job at a time, keeps at most two ready
+proofs, and includes at most one proof per block covering at most 512 claims.
+The prover groups up to 128 claims per child and recursively combines the
+children into the single wire proof. RAW signatures are used for admission
+and gossip, never in blocks: if a proof is not ready or cannot fit as a whole,
+defer the batch and continue packing other transactions. The limits remain
 512 KiB for the single proof and 2 MB for the whole block. On reorg, a node
 can requeue a transaction if its original signatures are still cached;
 otherwise it waits for regossip.
@@ -103,8 +94,9 @@ Rust build or `lean.pq.native.path` override is required, including for tests.
 ## Block production integration test
 
 `./gradlew :framework:test --tests '*PostQuantumBlockProductionTest'` runs a
-single-witness node with explicitly driven DPoS slots. It registers an XMSS key
-and migrates a transaction account, produces successive XMSS blocks, and checks
+single-witness node with explicitly driven DPoS slots. It pre-registers an XMSS
+key, processes a single activation proposal at maintenance, and migrates a
+transaction account. It produces successive XMSS blocks and checks
 that the producer defers unproven transactions, then produces two consecutive
 blocks with two SPHINCS transfers each, one real aggregate proof per block, and
 zero RAW leanSPHINCS signatures. Both proofs are prepared before the first is consumed.

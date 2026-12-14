@@ -25,7 +25,6 @@ import org.tron.consensus.base.ConsensusInterface;
 import org.tron.consensus.base.Param;
 import org.tron.consensus.base.Param.Miner;
 import org.tron.core.capsule.BlockCapsule;
-import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.WitnessCapsule;
 
@@ -177,16 +176,18 @@ public class DposService implements ConsensusInterface {
   }
 
   public void updateWitness(List<ByteString> list) {
+    updateWitness(list, consensusDelegate.getLatestBlockHeaderTimestamp());
+  }
+
+  void updateWitness(List<ByteString> list, long firstSlotTime) {
     consensusDelegate.sortWitness(list);
     List<ByteString> eligible = list;
-    if (consensusDelegate.getDynamicPropertiesStore().getPostQuantumStage()
-        >= PostQuantumTransactions.XMSS_STAGE) {
-      long slot = PostQuantumWitness.slot(
-          consensusDelegate.getLatestBlockHeaderTimestamp(), genesisBlockTime);
+    if (consensusDelegate.getDynamicPropertiesStore().allowPostQuantum()) {
+      long slot = PostQuantumWitness.slot(firstSlotTime, genesisBlockTime);
       eligible = list.stream().filter(address -> !PostQuantumWitness
           .activeKey(consensusDelegate.getAccount(address.toByteArray()), slot)
           .getPublicKey().isEmpty()).collect(Collectors.toList());
-      if (eligible.isEmpty()) {
+      if (eligible.isEmpty() || eligible.size() < consensusDelegate.getActiveWitnesses().size()) {
         return;
       }
     }

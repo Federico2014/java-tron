@@ -1,5 +1,6 @@
 package org.tron.core.db;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -28,6 +29,8 @@ import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.capsule.WitnessCapsule;
+import org.tron.core.config.Parameter.ForkBlockVersionEnum;
+import org.tron.core.config.args.Args;
 import org.tron.core.exception.ValidateSignatureException;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.protos.Protocol.Account;
@@ -45,6 +48,11 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
   private final ByteString ownerAddress = ByteString.copyFrom(owner.getAddress());
   private DynamicPropertiesStore properties;
   private BlockCapsule parent;
+
+  @Override
+  protected void beforeContext() {
+    Args.getInstance().getGenesisBlock().setTimestamp("1700000000000");
+  }
 
   @Override
   protected void afterInit() {
@@ -67,7 +75,8 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
   @Test
   public void xmssRegistrationUsesParentStateAndTurnsOffLegacyBlockSignatures() throws Exception {
     properties.saveAllowMultiSign(1);
-    properties.savePostQuantumStage(PostQuantumTransactions.AGGREGATE_STAGE);
+    properties.statsByVersion(ForkBlockVersionEnum.VERSION_POST_QUANTUM.getValue(),
+        new byte[]{1});
     long time = properties.getLatestBlockHeaderTimestamp() + 3_000;
     long genesisTime = chainBaseManager.getGenesisBlock().getTimeStamp();
     byte[] genesis = chainBaseManager.getGenesisBlockId().getBytes();
@@ -99,8 +108,12 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
       registrationBlock.addTransaction(tx);
       dbManager.pushBlock(signedBlock(registrationBlock));
       assertTrue(chainBaseManager.getPqWitnessKeyStore().has(key.publicKey()));
+      assertArrayEquals(new byte[]{1},
+          chainBaseManager.getPqWitnessKeyStore().get(key.publicKey()).getData());
+      assertEquals(registration, dbManager.getAccountStore().get(witnessAddress.toByteArray())
+          .getInstance().getNextPqWitnessKey());
 
-      properties.savePostQuantumStage(PostQuantumTransactions.XMSS_STAGE);
+      properties.enablePostQuantum();
       BlockCapsule xmssBlock = nextBlock(time + 6_000);
       xmssBlock.setMerkleRoot();
       xmssBlock.setPqWitnessSignature(key.sign(
@@ -117,7 +130,8 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
   public void aggregatedBlockExecutesAndRecoversCachedRawTransactionOnReorg() throws Exception {
     long time = properties.getLatestBlockHeaderTimestamp() + 3_000;
     byte[] genesis = chainBaseManager.getGenesisBlockId().getBytes();
-    try (SphincsSecretKey key = SphincsSecretKey.fromSeed(new byte[32])) {
+    try (SphincsSecretKey key = SphincsSecretKey.fromSeed(new byte[32]);
+        XmssSecretKey xmss = XmssSecretKey.fromSeed(new byte[32])) {
       ByteString publicKey = ByteString.copyFrom(key.publicKey());
       Account.Builder account = Account.newBuilder().setAddress(ownerAddress)
           .setBalance(10_000_000_000L);
@@ -129,7 +143,12 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
       dbManager.pushBlock(parent);
       TransactionCapsule first = signedTransfer(key, publicKey, 1);
       assertThrows(ValidateSignatureException.class, () -> dbManager.pushTransaction(first));
-      properties.savePostQuantumStage(PostQuantumTransactions.AGGREGATE_STAGE);
+      properties.enablePostQuantum();
+      AccountCapsule witnessAccount = dbManager.getAccountStore().get(witness.getAddress());
+      witnessAccount.setInstance(witnessAccount.getInstance().toBuilder()
+          .setPqWitnessKey(PqWitnessKey.newBuilder()
+              .setPublicKey(ByteString.copyFrom(xmss.publicKey())).setActivationSlot(1)).build());
+      dbManager.getAccountStore().put(witness.getAddress(), witnessAccount);
       assertTrue(dbManager.pushTransaction(first));
       Wallet wallet = context.getBean(Wallet.class);
       assertEquals(1, wallet.getTransactionSignWeight(first.getInstance()).getCurrentWeight());
@@ -154,17 +173,21 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
       Block packed = prepared.apply(raw.getInstance(), genesis);
       assertFalse("fixture must be smaller than the RAW representation", packed.getPqProof()
           .isEmpty());
-      assertNotNull(PostQuantumBlockProof.verify(packed, 2, 5, genesis));
+      assertNotNull(PostQuantumBlockProof.verify(packed, true, 5, genesis));
       byte[] foreignGenesis = genesis.clone();
       foreignGenesis[0] ^= 1;
       assertThrows(ValidateSignatureException.class,
-          () -> PostQuantumBlockProof.verify(packed, 2, 5, foreignGenesis));
+          () -> PostQuantumBlockProof.verify(packed, true, 5, foreignGenesis));
       Block.Builder altered = packed.toBuilder();
       altered.getTransactionsBuilder(0).getRawDataBuilder().setFeeLimit(1);
       assertThrows(ValidateSignatureException.class,
-          () -> PostQuantumBlockProof.verify(altered.build(), 2, 5, genesis));
+          () -> PostQuantumBlockProof.verify(altered.build(), true, 5, genesis));
 
-      BlockCapsule aggregated = signedBlock(new BlockCapsule(packed));
+      BlockCapsule aggregated = new BlockCapsule(packed);
+      aggregated.setMerkleRoot();
+      aggregated.setPqWitnessSignature(xmss.sign(aggregated.pqSigningMessage(genesis),
+          PostQuantumWitness.slot(aggregated.getTimeStamp(),
+              chainBaseManager.getGenesisBlock().getTimeStamp())));
       dbManager.pushBlock(aggregated);
       assertEquals(aggregated.getBlockId(), chainBaseManager.getHeadBlockId());
       assertTrue(dbManager.getTransactionStore().has(first.getTransactionId().getBytes()));

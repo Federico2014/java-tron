@@ -9,7 +9,6 @@ import static org.tron.core.Constant.MIN_PROPOSAL_EXPIRE_TIME;
 import static org.tron.core.config.Parameter.ChainConstant.ONE_YEAR_BLOCK_NUMBERS;
 
 import org.tron.common.utils.ForkController;
-import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.config.Parameter.ForkBlockVersionConsts;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.exception.ContractValidateException;
@@ -1045,17 +1044,11 @@ public class ProposalUtil {
         }
         break;
       }
-      case POST_QUANTUM_STAGE: {
+      case ALLOW_POST_QUANTUM: {
         if (!forkController.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)
             || dynamicPropertiesStore.getAllowMultiSign() != 1
-            || value < PostQuantumTransactions.RAW_STAGE
-            || value > PostQuantumTransactions.HIGH_CAPACITY_STAGE
-            || (value == PostQuantumTransactions.AGGREGATE_ONLY_STAGE
-                && !forkController.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_AGGREGATE_ONLY))
-            || (value == PostQuantumTransactions.HIGH_CAPACITY_STAGE
-                && !forkController.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM_HIGH_CAPACITY))
-            || value != dynamicPropertiesStore.getPostQuantumStage() + 1) {
-          throw new ContractValidateException("Invalid post-quantum activation stage");
+            || value != 1 || dynamicPropertiesStore.allowPostQuantum()) {
+          throw new ContractValidateException("Invalid post-quantum activation");
         }
         break;
       }
@@ -1154,7 +1147,7 @@ public class ProposalUtil {
     ALLOW_OPTIMIZE_TVM_STORAGE_KEY(102), // 0, 1
     ALLOW_TVM_VOTE_POWER_OPTIMIZATION(103), // 0, 1
     ALLOW_TVM_RESOURCE_OPTIMIZATION(104), // 0, 1
-    POST_QUANTUM_STAGE(105); // 0 off, 1 RAW, 2 aggregate, 3 XMSS, 4 aggregate-only, 5 capacity
+    ALLOW_POST_QUANTUM(105); // One-way activation: 0 off, 1 enabled
     private long code;
 
     ProposalType(long code) {

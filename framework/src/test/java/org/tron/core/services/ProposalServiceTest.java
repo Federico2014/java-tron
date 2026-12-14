@@ -2,9 +2,9 @@ package org.tron.core.services;
 
 import static org.tron.core.Constant.MAX_PROPOSAL_EXPIRE_TIME;
 import static org.tron.core.config.Parameter.ChainConstant.BLOCK_PRODUCED_INTERVAL;
+import static org.tron.core.utils.ProposalUtil.ProposalType.ALLOW_POST_QUANTUM;
 import static org.tron.core.utils.ProposalUtil.ProposalType.CONSENSUS_LOGIC_OPTIMIZATION;
 import static org.tron.core.utils.ProposalUtil.ProposalType.ENERGY_FEE;
-import static org.tron.core.utils.ProposalUtil.ProposalType.POST_QUANTUM_STAGE;
 import static org.tron.core.utils.ProposalUtil.ProposalType.PROPOSAL_EXPIRE_TIME;
 import static org.tron.core.utils.ProposalUtil.ProposalType.TRANSACTION_FEE;
 import static org.tron.core.utils.ProposalUtil.ProposalType.WITNESS_127_PAY_PER_BLOCK;
@@ -12,6 +12,7 @@ import static org.tron.core.utils.ProposalUtil.ProposalType.WITNESS_127_PAY_PER_
 import com.google.protobuf.ByteString;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.junit.Assert;
@@ -22,7 +23,6 @@ import org.tron.common.BaseTest;
 import org.tron.common.TestConstants;
 import org.tron.common.parameter.CommonParameter;
 import org.tron.core.capsule.AccountCapsule;
-import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.config.args.Args;
@@ -73,7 +73,7 @@ public class ProposalServiceTest extends BaseTest {
     Assert.assertFalse(result);
     //
     for (ProposalType proposalType : ProposalType.values()) {
-      if (proposalType == POST_QUANTUM_STAGE) {
+      if (proposalType == ALLOW_POST_QUANTUM) {
         continue;
       }
       if (proposalType == WITNESS_127_PAY_PER_BLOCK) {
@@ -95,11 +95,12 @@ public class ProposalServiceTest extends BaseTest {
     try {
       properties.saveAllowMultiSign(1);
       properties.saveLatestBlockHeaderTimestamp(0);
-      Proposal proposal = Proposal.newBuilder().putParameters(POST_QUANTUM_STAGE.getCode(), 1)
+      Proposal proposal = Proposal.newBuilder().putParameters(ALLOW_POST_QUANTUM.getCode(), 1)
           .build();
-      long previousStage = properties.getPostQuantumStage();
-      Assert.assertFalse(ProposalService.process(dbManager, new ProposalCapsule(proposal)));
-      Assert.assertEquals(previousStage, properties.getPostQuantumStage());
+      ProposalCapsule activation = new ProposalCapsule(proposal);
+      ProposalController.createInstance(dbManager).completePostQuantumActivation(
+          Collections.singletonList(activation), 0, 1);
+      Assert.assertFalse(properties.allowPostQuantum());
     } finally {
       properties.saveAllowMultiSign(previousMultiSign);
       properties.saveLatestBlockHeaderTimestamp(previousTime);
@@ -107,7 +108,7 @@ public class ProposalServiceTest extends BaseTest {
   }
 
   @Test
-  public void testXmssProposalUsesMaintenanceBlockSlot() throws Exception {
+  public void testXmssProposalUsesNextSlotAndFinalSchedule() throws Exception {
     DynamicPropertiesStore properties = dbManager.getDynamicPropertiesStore();
     long genesisTime = chainBaseManager.getGenesisBlock().getTimeStamp();
     long activationSlot = (1_700_000_000_000L - genesisTime) / BLOCK_PRODUCED_INTERVAL + 2;
@@ -115,7 +116,6 @@ public class ProposalServiceTest extends BaseTest {
     ByteString witness = ByteString.copyFrom(new byte[21]);
     try (ISession ignored = dbManager.getRevokingStore().buildSession()) {
       properties.saveAllowMultiSign(1);
-      properties.savePostQuantumStage(PostQuantumTransactions.AGGREGATE_STAGE);
       properties.saveLatestBlockHeaderTimestamp(activationTime - BLOCK_PRODUCED_INTERVAL);
       properties.statsByVersion(ForkBlockVersionEnum.VERSION_POST_QUANTUM.getValue(),
           new byte[]{1});
@@ -127,16 +127,32 @@ public class ProposalServiceTest extends BaseTest {
           .build()));
       ProposalCapsule proposal = new ProposalCapsule(Proposal.newBuilder().setProposalId(1)
           .setExpirationTime(activationTime).addApprovals(witness)
-          .putParameters(POST_QUANTUM_STAGE.getCode(), PostQuantumTransactions.XMSS_STAGE)
+          .putParameters(ALLOW_POST_QUANTUM.getCode(), 1)
           .build());
       properties.saveLatestProposalNum(1);
       properties.saveNextMaintenanceTime(activationTime);
       dbManager.getProposalStore().put(proposal.createDbKey(), proposal);
 
-      Assert.assertFalse(ProposalService.process(dbManager, proposal));
-      ProposalController.createInstance(dbManager).processProposals(activationTime);
+      ProposalController controller = ProposalController.createInstance(dbManager);
+      List<ProposalCapsule> pending = controller.processProposals();
+      Assert.assertEquals(1, pending.size());
+      Assert.assertFalse(properties.allowPostQuantum());
+      controller.completePostQuantumActivation(pending,
+          activationTime - BLOCK_PRODUCED_INTERVAL, 1);
+      Assert.assertFalse(properties.allowPostQuantum());
+      byte[] unpreparedAddress = new byte[21];
+      unpreparedAddress[20] = 1;
+      ByteString unprepared = ByteString.copyFrom(unpreparedAddress);
+      dbManager.getWitnessScheduleStore().saveActiveWitnesses(
+          Collections.singletonList(unprepared));
+      controller.completePostQuantumActivation(pending, activationTime, 1);
+      Assert.assertFalse(properties.allowPostQuantum());
+      dbManager.getWitnessScheduleStore().saveActiveWitnesses(Collections.singletonList(witness));
+      controller.completePostQuantumActivation(pending, activationTime, 2);
+      Assert.assertFalse(properties.allowPostQuantum());
+      controller.completePostQuantumActivation(pending, activationTime, 1);
 
-      Assert.assertEquals(PostQuantumTransactions.XMSS_STAGE, properties.getPostQuantumStage());
+      Assert.assertTrue(properties.allowPostQuantum());
       Assert.assertEquals(Proposal.State.APPROVED,
           dbManager.getProposalStore().get(proposal.createDbKey()).getState());
     }

@@ -5,6 +5,7 @@ import java.util.List;
 import org.tron.common.crypto.PostQuantum;
 import org.tron.core.ChainBaseManager;
 import org.tron.core.config.Parameter.ChainConstant;
+import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.protos.Protocol.Account;
 import org.tron.protos.Protocol.PqWitnessKey;
@@ -19,6 +20,11 @@ public final class PostQuantumWitness {
       return -1;
     }
     return (timestamp - genesisTime) / ChainConstant.BLOCK_PRODUCED_INTERVAL;
+  }
+
+  public static long firstSlotAfterMaintenance(long timestamp, long genesisTime, long skipSlots) {
+    return genesisTime + (slot(timestamp, genesisTime) + 1 + skipSlots)
+        * ChainConstant.BLOCK_PRODUCED_INTERVAL;
   }
 
   public static PqWitnessKey activeKey(AccountCapsule capsule, long slot) {
@@ -49,8 +55,7 @@ public final class PostQuantumWitness {
     Account account = capsule.getInstance();
     PqWitnessKey pending = account.getNextPqWitnessKey();
     PqWitnessKey active = activeKey(capsule, slot);
-    if (manager.getDynamicPropertiesStore().getPostQuantumStage()
-            < PostQuantumTransactions.RAW_STAGE
+    if (!manager.getForkController().pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)
         || !capsule.getIsWitness() || tx == null
         || tx.getInstance().getRawData().getContract(0).getPermissionId() != 0
         || !contract.hasPqWitnessKey() || !key.getUnknownFields().asMap().isEmpty()
@@ -77,17 +82,12 @@ public final class PostQuantumWitness {
     capsule.setInstance(capsule.getInstance().toBuilder()
         .setPqWitnessKey(activeKey(capsule, headSlot(manager))).setNextPqWitnessKey(key).build());
     manager.getPqWitnessKeyStore().put(key.getPublicKey().toByteArray(),
-        new BytesCapsule(capsule.createDbKey()));
+        new BytesCapsule(new byte[]{1}));
   }
 
   public static long headSlot(ChainBaseManager manager) {
     return slot(manager.getDynamicPropertiesStore().getLatestBlockHeaderTimestamp(),
         manager.getGenesisBlock().getTimeStamp());
-  }
-
-  public static boolean allActiveWitnessesReady(ChainBaseManager manager) {
-    return allActiveWitnessesReady(manager,
-        manager.getDynamicPropertiesStore().getLatestBlockHeaderTimestamp());
   }
 
   public static boolean allActiveWitnessesReady(ChainBaseManager manager, long blockTimestamp) {

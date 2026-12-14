@@ -34,27 +34,33 @@ import org.tron.consensus.base.Param;
 import org.tron.consensus.base.Param.Miner;
 import org.tron.consensus.dpos.DposSlot;
 import org.tron.core.Wallet;
+import org.tron.core.actuator.AccountPermissionUpdateActuator;
 import org.tron.core.capsule.AccountCapsule;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.PostQuantumBlockProof;
 import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.PostQuantumWitness;
+import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.capsule.WitnessCapsule;
+import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.config.args.Args;
 import org.tron.core.consensus.BlockHandleImpl;
 import org.tron.core.consensus.ConsensusService;
+import org.tron.core.exception.ContractValidateException;
 import org.tron.core.exception.ValidateSignatureException;
 import org.tron.core.net.TronNetDelegate;
 import org.tron.core.net.message.adv.BlockMessage;
 import org.tron.core.net.peer.Item;
 import org.tron.core.net.service.adv.AdvService;
 import org.tron.core.store.DynamicPropertiesStore;
+import org.tron.core.utils.ProposalUtil.ProposalType;
 import org.tron.protos.Protocol.Account;
 import org.tron.protos.Protocol.Block;
 import org.tron.protos.Protocol.Inventory.InventoryType;
 import org.tron.protos.Protocol.Permission;
 import org.tron.protos.Protocol.PqWitnessKey;
+import org.tron.protos.Protocol.Proposal;
 import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
 import org.tron.protos.Protocol.TransactionInfo;
@@ -65,7 +71,7 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
   private static final boolean FULL_CAPACITY = Boolean.getBoolean("runPqCapacityTest");
   // Keep real multi-signature proofs in CI without requiring recursive proving on shared runners.
   private static final int TRANSFER_COUNT = FULL_CAPACITY
-      ? PostQuantumBlockProof.MAX_HIGH_CAPACITY_CLAIMS : 2;
+      ? PostQuantumBlockProof.MAX_CLAIMS : 2;
   private static final long INITIAL_BALANCE = 10_000_000_000L;
   private static final String SIGNER_DIRECTORY = "tron.pq.xmss.signerDirectory";
 
@@ -81,6 +87,7 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
 
   @Override
   protected void beforeContext() {
+    Args.getInstance().getGenesisBlock().setTimestamp("1700000000000");
     Args.getInstance().minEffectiveConnection = 0;
     Args.getInstance().pendingTransactionTimeout = TimeUnit.MINUTES.toMillis(10);
   }
@@ -96,7 +103,6 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     properties.saveAllowMultiSign(1);
     properties.saveAllowPBFT(0);
     properties.saveNextMaintenanceTime(Long.MAX_VALUE);
-    properties.savePostQuantumStage(PostQuantumTransactions.AGGREGATE_STAGE);
     genesis = chainBaseManager.getGenesisBlockId().getBytes();
     fundAccount(witnessAddress, true);
     fundAccount(ownerAddress, false);
@@ -113,22 +119,59 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     String previousDirectory = System.setProperty(SIGNER_DIRECTORY, directory.toString());
     try (XmssSecretKey xmss = XmssSecretKey.fromSeed(seed);
         SphincsSecretKey sphincs = SphincsSecretKey.fromSeed(new byte[32])) {
-      long activationSlot = dposSlot.getAbSlot(dposSlot.getTime(1)) + 1;
+      long activationSlot = dposSlot.getAbSlot(dposSlot.getTime(1))
+          + 2 + properties.getMaintenanceSkipSlots();
       Path journal = provisionSigner(directory, seed, xmss.publicKey());
-      submitWitnessRegistration(xmss, activationSlot);
-      submitSphincsPermission(sphincs.publicKey());
+      Transaction registrationTx = witnessRegistration(xmss, activationSlot);
+      TransactionCapsule preFork = new TransactionCapsule(registrationTx);
+      AccountPermissionUpdateContract registrationContract = registrationTx.getRawData()
+          .getContract(0).getParameter().unpack(AccountPermissionUpdateContract.class);
+      assertThrows(ContractValidateException.class, () -> PostQuantumWitness.validateRegistration(
+          chainBaseManager, dbManager.getAccountStore().get(witness.getAddress()),
+          registrationContract, preFork));
+      properties.statsByVersion(ForkBlockVersionEnum.VERSION_POST_QUANTUM.getValue(),
+          new byte[]{1});
+      submit(registrationTx);
       BlockCapsule registration = produceNextBlock();
-      assertEquals(2, registration.getTransactions().size());
+      assertEquals(1, registration.getTransactions().size());
       assertTrue(chainBaseManager.getPqWitnessKeyStore().has(xmss.publicKey()));
+      assertFalse(properties.allowPostQuantum());
+      Transaction prematureMigration = sphincsPermission(sphincs.publicKey());
+      AccountPermissionUpdateActuator actuator = new AccountPermissionUpdateActuator();
+      actuator.setChainBaseManager(chainBaseManager)
+          .setTx(new TransactionCapsule(prematureMigration))
+          .setAny(prematureMigration.getRawData().getContract(0).getParameter());
+      assertThrows(ContractValidateException.class, actuator::validate);
 
-      properties.savePostQuantumStage(PostQuantumTransactions.XMSS_STAGE);
+      long maintenanceTime = dposSlot.getTime(1);
+      ProposalCapsule proposal = new ProposalCapsule(Proposal.newBuilder().setProposalId(1)
+          .setExpirationTime(maintenanceTime).addApprovals(witnessAddress)
+          .putParameters(ProposalType.ALLOW_POST_QUANTUM.getCode(), 1).build());
+      dbManager.getProposalStore().put(proposal.createDbKey(), proposal);
+      properties.saveLatestProposalNum(1);
+      properties.saveNextMaintenanceTime(maintenanceTime);
+      BlockCapsule maintenance = produceNextBlock();
+      assertFalse(maintenance.getInstance().getBlockHeader().getWitnessSignature().isEmpty());
+      assertTrue(maintenance.getInstance().getBlockHeader().getPqWitnessSignature().isEmpty());
+      assertTrue(properties.allowPostQuantum());
+      assertEquals(Proposal.State.APPROVED,
+          dbManager.getProposalStore().get(proposal.createDbKey()).getState());
+      synchronized (dbManager) {
+        dbManager.eraseBlock();
+        assertEquals(registration.getBlockId(), chainBaseManager.getHeadBlockId());
+        assertFalse(properties.allowPostQuantum());
+        assertEquals(Proposal.State.PENDING,
+            dbManager.getProposalStore().get(proposal.createDbKey()).getState());
+        dbManager.pushBlock(new BlockCapsule(maintenance.getData()));
+        assertTrue(properties.allowPostQuantum());
+      }
+      submit(sphincsPermission(sphincs.publicKey()));
       BlockCapsule firstXmss = produceNextBlock();
       assertXmss(firstXmss, xmss.publicKey(), activationSlot);
-      assertTrue(firstXmss.getTransactions().isEmpty());
+      assertEquals(1, firstXmss.getTransactions().size());
       long balanceBeforeTransfers = dbManager.getAccountStore().get(witness.getAddress())
           .getBalance();
 
-      properties.savePostQuantumStage(PostQuantumTransactions.HIGH_CAPACITY_STAGE);
       List<Transaction> rawTransfers = signSphincsTransfers(sphincs);
       Set<Sha256Hash> submitted = new HashSet<>();
       BlockCapsule beforeProof;
@@ -157,7 +200,7 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
       assertXmss(next, xmss.publicKey(), activationSlot + 3);
       assertPackedAndCommitted(next, submitted);
       assertTrue("Every submitted transfer must be in one of the two blocks", submitted.isEmpty());
-      assertEquals(5, dbManager.getWitnessStore().get(witness.getAddress()).getTotalProduced());
+      assertEquals(6, dbManager.getWitnessStore().get(witness.getAddress()).getTotalProduced());
       byte[] journalBytes = Files.readAllBytes(journal);
       assertEquals(112, journalBytes.length);
       assertEquals(activationSlot, ByteBuffer.wrap(journalBytes).getLong(48));
@@ -191,7 +234,7 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
         ByteBuffer.allocate(48).put(publicKey).putLong(0).putLong(-1).array());
   }
 
-  private void submitWitnessRegistration(XmssSecretKey key, long activationSlot) {
+  private Transaction witnessRegistration(XmssSecretKey key, long activationSlot) {
     PqWitnessKey registration = PqWitnessKey.newBuilder().setVersion(1)
         .setActivationSlot(activationSlot).setPublicKey(ByteString.copyFrom(key.publicKey()))
         .build();
@@ -203,17 +246,17 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
         .setWitness(AccountCapsule.createDefaultWitnessPermission(witnessAddress))
         .addActives(AccountCapsule.createDefaultActivePermission(witnessAddress, properties))
         .setPqWitnessKey(registration).setPqWitnessPossession(ByteString.copyFrom(pop)).build();
-    submitSignedPermissionUpdate(contract, witness);
+    return signPermissionUpdate(contract, witness);
   }
 
-  private void submitSphincsPermission(byte[] key) {
+  private Transaction sphincsPermission(byte[] key) {
     Permission ownerPermission = AccountCapsule.createDefaultOwnerPermission(ownerAddress);
     Permission activePermission =
         AccountCapsule.createDefaultActivePermission(ownerAddress, properties);
     AccountPermissionUpdateContract contract = AccountPermissionUpdateContract.newBuilder()
         .setOwnerAddress(ownerAddress).setOwner(withSphincsKey(ownerPermission, key))
         .addActives(withSphincsKey(activePermission, key)).build();
-    submitSignedPermissionUpdate(contract, owner);
+    return signPermissionUpdate(contract, owner);
   }
 
   private Permission withSphincsKey(Permission permission, byte[] publicKey) {
@@ -221,12 +264,12 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
         .setLeanSphincsPublicKey(ByteString.copyFrom(publicKey))).build();
   }
 
-  private void submitSignedPermissionUpdate(AccountPermissionUpdateContract contract, ECKey key) {
+  private Transaction signPermissionUpdate(AccountPermissionUpdateContract contract, ECKey key) {
     TransactionCapsule tx = new TransactionCapsule(contract,
         ContractType.AccountPermissionUpdateContract);
     setReference(tx);
     tx.sign(key.getPrivKeyBytes());
-    submit(tx.getInstance());
+    return tx.getInstance();
   }
 
   private List<Transaction> signSphincsTransfers(SphincsSecretKey key) {
@@ -340,25 +383,22 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     assertEquals(TRANSFER_COUNT, covered);
     long maxSigners = properties.getTotalSignNum();
     assertTrue(block.getPqProof().size() <= PostQuantumBlockProof.MAX_PROOF_BYTES);
-    assertNotNull(PostQuantumBlockProof.verify(block,
-        PostQuantumTransactions.HIGH_CAPACITY_STAGE, maxSigners, genesis));
+    assertNotNull(PostQuantumBlockProof.verify(block, true, maxSigners, genesis));
+    assertThrows(ValidateSignatureException.class,
+        () -> PostQuantumBlockProof.verify(block, false, maxSigners, genesis));
     if (FULL_CAPACITY) {
       long rawSignatureBytes = covered * PostQuantum.SPHINCS_SIGNATURE_BYTES;
       assertTrue("The original signatures alone would exceed the block limit",
           rawSignatureBytes > BLOCK_SIZE);
       assertTrue("A full batch proof must be smaller than the signatures it replaces",
           block.getPqProof().size() < rawSignatureBytes);
-      assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(block,
-          PostQuantumTransactions.AGGREGATE_ONLY_STAGE, maxSigners, genesis));
-      assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(block,
-          PostQuantumTransactions.XMSS_STAGE, maxSigners, genesis));
     }
     Transaction raw = dbManager.getRawPostQuantumTransaction(
         received.getTransactions().get(0).getTransactionId());
     assertNotNull(raw);
     Block withRaw = block.toBuilder().setTransactions(0, raw).build();
     assertThrows(ValidateSignatureException.class, () -> PostQuantumBlockProof.verify(withRaw,
-        PostQuantumTransactions.HIGH_CAPACITY_STAGE, maxSigners, genesis));
+        true, maxSigners, genesis));
     assertEquals(block, chainBaseManager.getBlockStore().get(produced.getBlockId().getBytes())
         .getInstance());
     for (TransactionCapsule tx : received.getTransactions()) {

@@ -186,7 +186,7 @@ public class TransactionsMsgHandler implements TronMsgHandler {
       if (PostQuantumTransactions.hasFields(trx)) {
         DynamicPropertiesStore properties = chainBaseManager.getDynamicPropertiesStore();
         try {
-          PostQuantumTransactions.validateShape(trx, properties.getPostQuantumStage(),
+          PostQuantumTransactions.validateShape(trx, properties.allowPostQuantum(),
               properties.getTotalSignNum(), false);
         } catch (ValidateSignatureException e) {
           Metrics.counterInc(MetricKeys.Counter.TX_REJECT, 1,

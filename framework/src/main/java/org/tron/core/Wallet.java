@@ -522,7 +522,7 @@ public class Wallet {
     try {
       if (PostQuantumTransactions.hasFields(signedTransaction)) {
         DynamicPropertiesStore properties = chainBaseManager.getDynamicPropertiesStore();
-        PostQuantumTransactions.validateShape(signedTransaction, properties.getPostQuantumStage(),
+        PostQuantumTransactions.validateShape(signedTransaction, properties.allowPostQuantum(),
             properties.getTotalSignNum(), false);
       }
       for (ByteString sig : signedTransaction.getSignatureList()) {
@@ -1730,10 +1730,10 @@ public class Wallet {
         .setValue(dbManager.getDynamicPropertiesStore().getAllowTvmResourceOptimization())
         .build());
 
-    if (dbManager.getDynamicPropertiesStore().getPostQuantumStage() > 0) {
+    if (dbManager.getDynamicPropertiesStore().allowPostQuantum()) {
       builder.addChainParameter(Protocol.ChainParameters.ChainParameter.newBuilder()
-          .setKey("getPostQuantumStage")
-          .setValue(dbManager.getDynamicPropertiesStore().getPostQuantumStage())
+          .setKey("getAllowPostQuantum")
+          .setValue(1)
           .build());
     }
 

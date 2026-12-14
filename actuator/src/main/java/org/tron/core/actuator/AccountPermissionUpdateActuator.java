@@ -102,7 +102,7 @@ public class AccountPermissionUpdateActuator extends AbstractActuator {
 
     long weightSum = 0;
     boolean pq = PostQuantumTransactions.hasPqKeys(permission);
-    if (pq && (dynamicStore.getPostQuantumStage() < PostQuantumTransactions.RAW_STAGE
+    if (pq && (!dynamicStore.allowPostQuantum()
         || permission.getType() == PermissionType.Witness)) {
       throw new ContractValidateException("leanSPHINCS permission is not enabled");
     }
@@ -226,7 +226,7 @@ public class AccountPermissionUpdateActuator extends AbstractActuator {
     Permission owner = accountPermissionUpdateContract.getOwner();
     Permission witness = accountPermissionUpdateContract.getWitness();
     List<Permission> actives = accountPermissionUpdateContract.getActivesList();
-    if (dynamicStore.getPostQuantumStage() >= PostQuantumTransactions.RAW_STAGE) {
+    if (dynamicStore.allowPostQuantum()) {
       boolean oldPqOwner = PostQuantumTransactions.hasPqKeys(accountCapsule.getPermissionById(0));
       boolean newPqOwner = PostQuantumTransactions.hasPqKeys(owner);
       if ((oldPqOwner || newPqOwner) && (tx == null
