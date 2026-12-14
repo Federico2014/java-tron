@@ -219,7 +219,8 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   public static long getWeight(Permission permission, byte[] address) {
     List<Key> list = permission.getKeysList();
     for (Key key : list) {
-      if (key.getAddress().equals(ByteString.copyFrom(address))) {
+      if (key.getLeanSphincsPublicKey().isEmpty()
+          && key.getAddress().equals(ByteString.copyFrom(address))) {
         return key.getWeight();
       }
     }
@@ -234,6 +235,9 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
   public static long checkWeight(Permission permission, List<ByteString> sigs, byte[] hash,
       List<ByteString> approveList, boolean strictEcdsaValidation)
       throws SignatureException, PermissionException, SignatureFormatException {
+    if (PostQuantumTransactions.hasPqKeys(permission)) {
+      throw new PermissionException("Permission requires leanSPHINCS signatures");
+    }
     long currentWeight = 0;
     if (sigs.size() > permission.getKeysCount()) {
       throw new PermissionException(
@@ -594,7 +598,8 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
     this.isVerified = false;
   }
 
-  private static void checkPermission(int permissionId, Permission permission, Transaction.Contract contract) throws PermissionException {
+  static void checkPermission(int permissionId, Permission permission,
+      Transaction.Contract contract) throws PermissionException {
     if (permissionId != 0) {
       if (permission.getType() != PermissionType.Active) {
         throw new PermissionException("Permission type is error");
@@ -659,6 +664,9 @@ public class TransactionCapsule implements ProtoCapsule<Transaction> {
    */
   public synchronized boolean validateSignature(AccountStore accountStore,
       DynamicPropertiesStore dynamicPropertiesStore) throws ValidateSignatureException {
+    if (PostQuantumTransactions.hasFields(transaction)) {
+      throw new ValidateSignatureException("Post-quantum signature requires chain context");
+    }
     if (!isVerified) {
       //Do not support multi contracts in one transaction
       Transaction.Contract contract = this.getInstance().getRawData().getContract(0);

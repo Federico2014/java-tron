@@ -50,8 +50,13 @@ public class BlockHandleImpl implements BlockHandle {
     try {
       consensus.receiveBlock(blockCapsule);
       BlockMessage blockMessage = new BlockMessage(blockCapsule);
-      tronNetService.broadcast(blockMessage);
-      manager.pushBlock(blockCapsule);
+      if (manager.getDynamicPropertiesStore().allowPostQuantum()) {
+        manager.pushBlock(blockCapsule);
+        tronNetService.broadcast(blockMessage);
+      } else {
+        tronNetService.broadcast(blockMessage);
+        manager.pushBlock(blockCapsule);
+      }
     } catch (Exception e) {
       logger.error("Handle block {} failed.", blockCapsule.getBlockId().getString(), e);
       return null;
