@@ -136,6 +136,14 @@ public class LocalWitnessTest {
   }
 
   @Test
+  public void testRejectsRepeatedPrivateKeyPrefix() {
+    String digits = String.format("%062x", 1);
+    for (String prefix : Arrays.asList("0x0x", "0X0x", "0x0X", "0X0X")) {
+      assertTronError(localWitness, prefix + digits, "private key must be hex string");
+    }
+  }
+
+  @Test
   public void testPrivateKeyRange() {
     for (BigInteger scalar : Arrays.asList(BigInteger.ZERO, ECKey.CURVE.getN())) {
       String key = String.format("%064x", scalar);

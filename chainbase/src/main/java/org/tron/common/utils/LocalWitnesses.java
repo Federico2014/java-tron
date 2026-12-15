@@ -82,7 +82,7 @@ public class LocalWitnesses {
           StringUtils.isBlank(privateKey) ? 0 : privateKey.length()),
           TronError.ErrCode.WITNESS_INIT);
     }
-    if (!StringUtil.isHexadecimal(privateKey)) {
+    if (!StringUtils.containsOnly(privateKey, "0123456789abcdefABCDEF")) {
       throw new TronError("private key must be hex string",
           TronError.ErrCode.WITNESS_INIT);
     }
