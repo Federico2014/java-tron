@@ -136,6 +136,14 @@ public class LocalWitnessTest {
   }
 
   @Test
+  public void testRejectsRepeatedPrivateKeyPrefix() {
+    String digits = String.format("%062x", 1);
+    for (String prefix : Arrays.asList("0x0x", "0X0x", "0x0X", "0X0X")) {
+      assertTronError(localWitness, prefix + digits, "private key must be hex string");
+    }
+  }
+
+  @Test
   public void testPrivateKeyRange() {
     for (BigInteger scalar : Arrays.asList(BigInteger.ZERO, ECKey.CURVE.getN())) {
       String key = String.format("%064x", scalar);
@@ -161,12 +169,13 @@ public class LocalWitnessTest {
 
   @Test
   public void testHexStringFormat() {
-    Assert.assertTrue(StringUtil.isHexadecimal("0123456789abcdefABCDEF"));
-    Assert.assertFalse(StringUtil.isHexadecimal(null));
-    Assert.assertFalse(StringUtil.isHexadecimal(""));
-    Assert.assertFalse(StringUtil.isHexadecimal("abc"));
-    Assert.assertFalse(StringUtil.isHexadecimal(" "));
-    Assert.assertFalse(StringUtil.isHexadecimal("123xyz"));
+    for (String value : new String[] {"0123456789abcdefABCDEF", "0x12", "0xabcdefABCDEF"}) {
+      Assert.assertTrue("Expected valid hex: " + value, StringUtil.isHexadecimal(value));
+    }
+    for (String value : new String[] {null, "", "abc", " ", "123xyz", "0x", "0x1",
+        "0x0x12", "0X12", "0x１２", "00 00", "１２", "ＡＢ", "١٢"}) {
+      Assert.assertFalse("Expected invalid hex: " + value, StringUtil.isHexadecimal(value));
+    }
   }
 
   @Test
