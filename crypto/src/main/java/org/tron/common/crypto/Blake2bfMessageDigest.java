@@ -7,6 +7,12 @@ import org.bouncycastle.jcajce.provider.digest.BCMessageDigest;
 import org.bouncycastle.util.Arrays;
 import org.bouncycastle.util.Pack;
 
+/**
+ * Computes the BLAKE2b compression function on a 213-byte
+ * <a href="https://eips.ethereum.org/EIPS/eip-152#specification">EIP-152</a> input.
+ * The caller must validate the final-block flag {@code f} at byte offset 212 before passing
+ * the input to this digest. Only {@code 0} (non-final) and {@code 1} (final) are valid.
+ */
 public class Blake2bfMessageDigest extends BCMessageDigest {
 
   public Blake2bfMessageDigest() {
@@ -14,7 +20,12 @@ public class Blake2bfMessageDigest extends BCMessageDigest {
   }
 
   /**
-   * Implementation of the `F` compression function of the Blake2b cryptographic hash function.
+   * Implementation of the BLAKE2b compression function {@code F}.
+   *
+   * <p>Input must use the 213-byte
+   * <a href="https://eips.ethereum.org/EIPS/eip-152#specification">EIP-152</a> encoding.
+   * This implementation interprets any nonzero byte at offset 212 as a set final-block flag
+   * ({@code f}). Callers must reject values other than {@code 0} and {@code 1}.
    *
    * <p>RFC - https://tools.ietf.org/html/rfc7693
    *
