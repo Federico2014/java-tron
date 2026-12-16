@@ -25,6 +25,7 @@ import org.tron.consensus.base.ConsensusInterface;
 import org.tron.consensus.base.Param;
 import org.tron.consensus.base.Param.Miner;
 import org.tron.core.capsule.BlockCapsule;
+import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.WitnessCapsule;
 
 @Slf4j(topic = "consensus")
@@ -175,12 +176,26 @@ public class DposService implements ConsensusInterface {
   }
 
   public void updateWitness(List<ByteString> list) {
+    updateWitness(list, consensusDelegate.getLatestBlockHeaderTimestamp());
+  }
+
+  void updateWitness(List<ByteString> list, long firstSlotTime) {
     consensusDelegate.sortWitness(list);
-    if (list.size() > MAX_ACTIVE_WITNESS_NUM) {
+    List<ByteString> eligible = list;
+    if (consensusDelegate.getDynamicPropertiesStore().allowPostQuantum()) {
+      long slot = PostQuantumWitness.slot(firstSlotTime, genesisBlockTime);
+      eligible = list.stream().filter(address -> !PostQuantumWitness
+          .activeKey(consensusDelegate.getAccount(address.toByteArray()), slot)
+          .getPublicKey().isEmpty()).collect(Collectors.toList());
+      if (eligible.isEmpty() || eligible.size() < consensusDelegate.getActiveWitnesses().size()) {
+        return;
+      }
+    }
+    if (eligible.size() > MAX_ACTIVE_WITNESS_NUM) {
       consensusDelegate
-          .saveActiveWitnesses(list.subList(0, MAX_ACTIVE_WITNESS_NUM));
+          .saveActiveWitnesses(eligible.subList(0, MAX_ACTIVE_WITNESS_NUM));
     } else {
-      consensusDelegate.saveActiveWitnesses(list);
+      consensusDelegate.saveActiveWitnesses(eligible);
     }
   }
 

@@ -10,6 +10,7 @@ import org.tron.consensus.base.BlockHandle;
 import org.tron.consensus.base.Param.Miner;
 import org.tron.consensus.base.State;
 import org.tron.core.capsule.BlockCapsule;
+import org.tron.core.config.args.Args;
 import org.tron.core.db.Manager;
 import org.tron.core.net.TronNetService;
 import org.tron.core.net.message.adv.BlockMessage;
@@ -49,9 +50,15 @@ public class BlockHandleImpl implements BlockHandle {
     }
     try {
       consensus.receiveBlock(blockCapsule);
-      BlockMessage blockMessage = new BlockMessage(blockCapsule);
-      tronNetService.broadcast(blockMessage);
-      manager.pushBlock(blockCapsule);
+      if (manager.getDynamicPropertiesStore().allowPostQuantum()) {
+        manager.pushBlock(blockCapsule);
+        if (!Args.getInstance().isP2pDisable()) {
+          tronNetService.broadcast(new BlockMessage(blockCapsule));
+        }
+      } else {
+        tronNetService.broadcast(new BlockMessage(blockCapsule));
+        manager.pushBlock(blockCapsule);
+      }
     } catch (Exception e) {
       logger.error("Handle block {} failed.", blockCapsule.getBlockId().getString(), e);
       return null;
