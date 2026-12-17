@@ -30,10 +30,12 @@ import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.capsule.WitnessCapsule;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.config.args.Args;
+import org.tron.core.exception.ContractValidateException;
 import org.tron.core.exception.ValidateSignatureException;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.protos.Protocol.Account;
 import org.tron.protos.Protocol.Block;
+import org.tron.protos.Protocol.Permission;
 import org.tron.protos.Protocol.PqWitnessKey;
 import org.tron.protos.Protocol.Transaction;
 import org.tron.protos.Protocol.Transaction.Contract.ContractType;
@@ -110,7 +112,21 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
       assertArrayEquals(new byte[]{1},
           chainBaseManager.getPqWitnessKeyStore().get(key.publicKey()).getData());
       assertEquals(registration, dbManager.getAccountStore().get(witnessAddress.toByteArray())
-          .getInstance().getNextPqWitnessKey());
+          .getInstance().getWitnessPermission().getNextXmssKey());
+
+      AccountCapsule registered = dbManager.getAccountStore().get(witness.getAddress());
+      assertFalse(registered.getInstance().hasNextPqWitnessKey());
+      Permission original = registered.getPermissionById(1);
+      AccountPermissionUpdateContract.Builder edit = update.toBuilder()
+          .clearPqWitnessKey().clearPqWitnessPossession();
+      edit.getWitnessBuilder().setNextXmssKey(registration.toBuilder().setVersion(2));
+      assertThrows(ContractValidateException.class, () -> PostQuantumWitness.validateRegistration(
+          chainBaseManager, registered, edit.build(), tx));
+      registered.updatePermissions(update.getOwner(), update.getWitness(), update.getActivesList());
+      assertEquals(original, registered.getPermissionById(1));
+      assertTrue(PostQuantumWitness.activeKey(registered, activationSlot - 1)
+          .getPublicKey().isEmpty());
+      assertEquals(registration, PostQuantumWitness.activeKey(registered, activationSlot));
 
       properties.enablePostQuantum();
       BlockCapsule xmssBlock = nextBlock(time + 6_000);
@@ -123,6 +139,25 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
       dbManager.pushBlock(xmssBlock);
       assertEquals(xmssBlock.getBlockId(), chainBaseManager.getHeadBlockId());
     }
+  }
+
+  @Test
+  public void witnessEditMigratesBothKeysWithoutChangingTheirActivationSlots() {
+    PqWitnessKey current = PqWitnessKey.newBuilder().setVersion(1).setActivationSlot(10)
+        .setPublicKey(ByteString.copyFrom(new byte[32])).build();
+    PqWitnessKey pending = current.toBuilder().setVersion(2).setActivationSlot(20).build();
+    AccountCapsule sr = new AccountCapsule(Account.newBuilder().setAddress(witnessAddress)
+        .setIsWitness(true).setPqWitnessKey(current).setNextPqWitnessKey(pending).build());
+    assertEquals(current, PostQuantumWitness.activeKey(sr, 19));
+    sr.updatePermissions(AccountCapsule.createDefaultOwnerPermission(witnessAddress),
+        AccountCapsule.createDefaultWitnessPermission(ownerAddress), Collections.emptyList());
+    assertFalse(sr.getInstance().hasPqWitnessKey());
+    assertFalse(sr.getInstance().hasNextPqWitnessKey());
+    assertEquals(current, sr.getPermissionById(1).getXmssKey());
+    assertEquals(pending, sr.getPermissionById(1).getNextXmssKey());
+    assertEquals(current, PostQuantumWitness.activeKey(sr, 19));
+    assertEquals(pending, PostQuantumWitness.activeKey(sr, 20));
+    assertArrayEquals(ownerAddress.toByteArray(), sr.getWitnessPermissionAddress());
   }
 
   @Test
@@ -140,16 +175,18 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
 
       parent = signedBlock(nextBlock(time));
       dbManager.pushBlock(parent);
-      TransactionCapsule first = signedTransfer(key, publicKey, 1);
+      TransactionCapsule first = signedTransfer(key, 1);
       assertThrows(ValidateSignatureException.class, () -> dbManager.pushTransaction(first));
       properties.enablePostQuantum();
       AccountCapsule witnessAccount = dbManager.getAccountStore().get(witness.getAddress());
       witnessAccount.setInstance(witnessAccount.getInstance().toBuilder()
-          .setPqWitnessKey(PqWitnessKey.newBuilder()
-              .setPublicKey(ByteString.copyFrom(xmss.publicKey())).setActivationSlot(1)).build());
+          .setWitnessPermission(AccountCapsule.createDefaultWitnessPermission(witnessAddress)
+              .toBuilder().setXmssKey(PqWitnessKey.newBuilder()
+                  .setPublicKey(ByteString.copyFrom(xmss.publicKey())).setActivationSlot(1)))
+          .build());
       dbManager.getAccountStore().put(witness.getAddress(), witnessAccount);
       TransactionCapsule invalid = new TransactionCapsule(first.getInstance().toBuilder()
-          .setPqSignatures(0, signedTransfer(key, publicKey, 2).getInstance().getPqSignatures(0))
+          .setPqSignatures(0, signedTransfer(key, 2).getInstance().getPqSignatures(0))
           .build());
       assertEquals(first.getMerkleHash(), invalid.getMerkleHash());
       assertThrows(ValidateSignatureException.class, () -> dbManager.pushTransaction(invalid));
@@ -166,14 +203,20 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
       BlockCapsule raw = nextBlock(time + 3_000);
       raw.addTransaction(first);
       for (int i = 2; i <= 24; i++) {
-        raw.addTransaction(signedTransfer(key, publicKey, i));
+        raw.addTransaction(signedTransfer(key, i));
       }
-      Block committed = PostQuantumBlockProof.commitClaims(raw.getInstance(), genesis);
+      raw.setMerkleRoot();
+      Block committed = raw.getInstance();
       Block.Builder reordered = committed.toBuilder()
           .setTransactions(0, committed.getTransactions(1))
           .setTransactions(1, committed.getTransactions(0));
       assertThrows(ValidateSignatureException.class,
           () -> PostQuantumBlockProof.verify(reordered.build(), true, 5, genesis));
+      Block.Builder changedKey = committed.toBuilder();
+      changedKey.getTransactionsBuilder(0).getRawDataBuilder()
+          .setPqSigners(0, ByteString.copyFrom(new byte[32]));
+      assertThrows(ValidateSignatureException.class,
+          () -> PostQuantumBlockProof.verify(changedKey.build(), true, 5, genesis));
       Block packed = PostQuantumBlockProof.archive(committed, 5, genesis);
       assertEquals(committed.getBlockHeader(), packed.getBlockHeader());
       assertEquals(new BlockCapsule(committed).calcMerkleRoot(),
@@ -190,11 +233,18 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
           () -> PostQuantumBlockProof.verify(altered.build(), true, 5, genesis));
 
       BlockCapsule aggregated = new BlockCapsule(packed);
-      aggregated.setMerkleRoot();
+      aggregated.validateMerkleRoot();
       aggregated.setPqWitnessSignature(xmss.sign(aggregated.pqSigningMessage(genesis),
           PostQuantumWitness.slot(aggregated.getTimeStamp(),
               chainBaseManager.getGenesisBlock().getTimeStamp())));
+      // Direct replay must check the signed root even if the entire PQ body is absent.
+      BlockCapsule missingBody = new BlockCapsule(aggregated.getInstance().toBuilder()
+          .clearTransactions().clearPqProof().build());
+      assertTrue(dbManager.validateBlockSignature(missingBody));
+      assertThrows(ValidateSignatureException.class, () -> dbManager.pushBlock(missingBody));
+      assertEquals(parent.getBlockId(), chainBaseManager.getHeadBlockId());
       dbManager.pushBlock(aggregated);
+      assertFalse(dbManager.getPqArchive().trackedBlocks().contains(aggregated.getBlockId()));
       assertEquals(aggregated.getBlockId(), chainBaseManager.getHeadBlockId());
       assertTrue(dbManager.getTransactionStore().has(first.getTransactionId().getBytes()));
       assertTrue(PostQuantumTransactions.isAggregated(dbManager.getTransactionStore()
@@ -206,6 +256,77 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
           dbManager.getPoppedTransactions().get(0).getTransactionId());
       assertEquals(first.getInstance().getPqSignaturesList(),
           dbManager.getPoppedTransactions().get(0).getInstance().getPqSignaturesList());
+    }
+  }
+
+  @Test
+  public void fullPublicKeysAllowIndependentProofVerificationAcrossRotation() throws Exception {
+    properties.saveAllowMultiSign(1);
+    long time = properties.getLatestBlockHeaderTimestamp() + 3_000;
+    byte[] genesis = chainBaseManager.getGenesisBlockId().getBytes();
+    byte[] otherSeed = new byte[32];
+    otherSeed[0] = 7;
+    try (SphincsSecretKey old = SphincsSecretKey.fromSeed(new byte[32]);
+        SphincsSecretKey next = SphincsSecretKey.fromSeed(otherSeed);
+        XmssSecretKey xmss = XmssSecretKey.fromSeed(new byte[32])) {
+      ByteString a = ByteString.copyFrom(old.publicKey());
+      ByteString b = ByteString.copyFrom(next.publicKey());
+      Account.Builder initial = Account.newBuilder().setAddress(ownerAddress)
+          .setBalance(10_000_000_000L)
+          .setOwnerPermission(AccountCapsule.createDefaultOwnerPermission(ownerAddress));
+      initial.getOwnerPermissionBuilder().getKeysBuilder(0).setLeanSphincsPublicKey(a);
+      dbManager.getAccountStore().put(owner.getAddress(), new AccountCapsule(initial.build()));
+      parent = signedBlock(nextBlock(time));
+      dbManager.pushBlock(parent);
+      properties.enablePostQuantum();
+      Permission witnessPermission = AccountCapsule.createDefaultWitnessPermission(witnessAddress)
+          .toBuilder().setXmssKey(PqWitnessKey.newBuilder().setActivationSlot(1)
+              .setPublicKey(ByteString.copyFrom(xmss.publicKey()))).build();
+      AccountCapsule sr = dbManager.getAccountStore().get(witness.getAddress());
+      sr.setInstance(sr.getInstance().toBuilder().setWitnessPermission(witnessPermission).build());
+      dbManager.getAccountStore().put(witness.getAddress(), sr);
+
+      AccountPermissionUpdateContract.Builder update = AccountPermissionUpdateContract.newBuilder()
+          .setOwnerAddress(ownerAddress).setOwner(initial.getOwnerPermission())
+          .addActives(AccountCapsule.createDefaultActivePermission(ownerAddress, properties));
+      update.getOwnerBuilder().getKeysBuilder(0).setLeanSphincsPublicKey(b);
+      update.getActivesBuilder(0).getKeysBuilder(0).setLeanSphincsPublicKey(b);
+      TransactionCapsule change = new TransactionCapsule(update.build(),
+          ContractType.AccountPermissionUpdateContract);
+      change.setReference(parent.getNum(), parent.getBlockId().getBytes());
+      change.setExpiration(time + 60_000);
+      BlockCapsule committed = nextBlock(time + 3_000);
+      committed.addTransaction(signedTransfer(old, 1));
+      committed.addTransaction(signWithPublicKey(old, change));
+      committed.addTransaction(signedTransfer(next, 2));
+      committed.setMerkleRoot();
+      committed.setPqWitnessSignature(xmss.sign(committed.pqSigningMessage(genesis),
+          PostQuantumWitness.slot(committed.getTimeStamp(),
+              chainBaseManager.getGenesisBlock().getTimeStamp())));
+      dbManager.pushBlock(committed);
+      assertTrue(dbManager.getPqArchive().trackedBlocks().contains(committed.getBlockId()));
+      Account after = dbManager.getAccountStore().get(owner.getAddress()).getInstance();
+      assertEquals(b, after.getOwnerPermission().getKeys(0).getLeanSphincsPublicKey());
+      Block compact = PostQuantumBlockProof.archive(committed.getInstance(), 5, genesis);
+      assertEquals(a, compact.getTransactions(0).getRawData().getPqSigners(0));
+      assertEquals(a, compact.getTransactions(1).getRawData().getPqSigners(0));
+      assertEquals(b, compact.getTransactions(2).getRawData().getPqSigners(0));
+      BlockCapsule replay = new BlockCapsule(compact);
+      replay.verifyPqProof(true, properties.getTotalSignNum(), genesis);
+      assertNotNull(replay.getVerifiedPqProof());
+
+      dbManager.eraseBlock();
+      assertFalse(dbManager.getPqArchive().trackedBlocks().contains(committed.getBlockId()));
+      dbManager.getPoppedTransactions().clear();
+      assertEquals(a, dbManager.getAccountStore().get(owner.getAddress()).getPermissionById(0)
+          .getKeys(0).getLeanSphincsPublicKey());
+      // The proof covers B, but B is only authorized after the second transaction executes.
+      assertThrows(ValidateSignatureException.class, () -> PostQuantumTransactions.validate(
+          replay.getTransactions().get(2), dbManager.getAccountStore(), properties, genesis,
+          replay.getVerifiedPqProof()));
+      dbManager.pushBlock(replay);
+      assertEquals(committed.getBlockId(), replay.getBlockId());
+      assertEquals(after, dbManager.getAccountStore().get(owner.getAddress()).getInstance());
     }
   }
 
@@ -230,10 +351,13 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
     return tx;
   }
 
-  private TransactionCapsule signedTransfer(SphincsSecretKey key, ByteString publicKey,
-      long amount) {
-    Transaction.Builder tx = transfer(amount).getInstance().toBuilder();
-    tx.getRawDataBuilder().addPqSigners(publicKey);
+  private TransactionCapsule signedTransfer(SphincsSecretKey key, long amount) {
+    return signWithPublicKey(key, transfer(amount));
+  }
+
+  private TransactionCapsule signWithPublicKey(SphincsSecretKey key, TransactionCapsule unsigned) {
+    Transaction.Builder tx = unsigned.getInstance().toBuilder();
+    tx.getRawDataBuilder().addPqSigners(ByteString.copyFrom(key.publicKey()));
     byte[] message = PostQuantumTransactions.signingMessage(
         chainBaseManager.getGenesisBlockId().getBytes(), new TransactionCapsule(tx.build()));
     tx.addPqSignatures(ByteString.copyFrom(key.sign(message)));

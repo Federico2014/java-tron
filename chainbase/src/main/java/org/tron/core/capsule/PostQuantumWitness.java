@@ -8,6 +8,7 @@ import org.tron.core.config.Parameter.ChainConstant;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.protos.Protocol.Account;
+import org.tron.protos.Protocol.Permission;
 import org.tron.protos.Protocol.PqWitnessKey;
 import org.tron.protos.contract.AccountContract.AccountPermissionUpdateContract;
 
@@ -31,13 +32,44 @@ public final class PostQuantumWitness {
     if (capsule == null || slot <= 0 || slot > PostQuantum.MAX_XMSS_LEAF) {
       return PqWitnessKey.getDefaultInstance();
     }
-    Account account = capsule.getInstance();
-    PqWitnessKey pending = account.getNextPqWitnessKey();
-    if (account.hasNextPqWitnessKey() && pending.getActivationSlot() <= slot) {
+    Permission witness = signingPermission(capsule.getInstance());
+    PqWitnessKey pending = witness.getNextXmssKey();
+    if (witness.hasNextXmssKey() && pending.getActivationSlot() <= slot) {
       return pending;
     }
-    PqWitnessKey active = account.getPqWitnessKey();
+    PqWitnessKey active = witness.getXmssKey();
     return active.getActivationSlot() <= slot ? active : PqWitnessKey.getDefaultInstance();
+  }
+
+  // The previous demo stored both keys directly on Account. Never combine two layouts.
+  private static Permission signingPermission(Account account) {
+    Permission witness = account.getWitnessPermission();
+    if (witness.hasXmssKey() || witness.hasNextXmssKey()
+        || (!account.hasPqWitnessKey() && !account.hasNextPqWitnessKey())) {
+      return witness;
+    }
+    Permission.Builder migrated = witness.toBuilder();
+    if (account.hasPqWitnessKey()) {
+      migrated.setXmssKey(account.getPqWitnessKey());
+    }
+    if (account.hasNextPqWitnessKey()) {
+      migrated.setNextXmssKey(account.getNextPqWitnessKey());
+    }
+    return migrated.build();
+  }
+
+  // AccountPermissionUpdate replaces the entire permission. Its caller may omit or
+  // echo managed fields, but changing either key requires the registration checks below.
+  static Permission preserveKeys(AccountCapsule account, Permission replacement) {
+    Permission previous = signingPermission(account.getInstance());
+    Permission.Builder result = replacement.toBuilder().clearXmssKey().clearNextXmssKey();
+    if (previous.hasXmssKey()) {
+      result.setXmssKey(previous.getXmssKey());
+    }
+    if (previous.hasNextXmssKey()) {
+      result.setNextXmssKey(previous.getNextXmssKey());
+    }
+    return result.build();
   }
 
   public static byte[] possessionMessage(byte[] genesis, ByteString owner, PqWitnessKey key) {
@@ -47,13 +79,20 @@ public final class PostQuantumWitness {
   public static void validateRegistration(ChainBaseManager manager, AccountCapsule capsule,
       AccountPermissionUpdateContract contract, TransactionCapsule tx)
       throws ContractValidateException {
+    Permission witness = signingPermission(capsule.getInstance());
+    Permission input = contract.getWitness();
+    if ((input.hasXmssKey() && (!witness.hasXmssKey()
+        || !input.getXmssKey().equals(witness.getXmssKey())))
+        || (input.hasNextXmssKey() && (!witness.hasNextXmssKey()
+        || !input.getNextXmssKey().equals(witness.getNextXmssKey())))) {
+      throw new ContractValidateException("XMSS keys require owner registration");
+    }
     if (!contract.hasPqWitnessKey() && contract.getPqWitnessPossession().isEmpty()) {
       return;
     }
     long slot = headSlot(manager);
     PqWitnessKey key = contract.getPqWitnessKey();
-    Account account = capsule.getInstance();
-    PqWitnessKey pending = account.getNextPqWitnessKey();
+    PqWitnessKey pending = witness.getNextXmssKey();
     PqWitnessKey active = activeKey(capsule, slot);
     if (!manager.getForkController().pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)
         || !capsule.getIsWitness() || tx == null
@@ -61,7 +100,7 @@ public final class PostQuantumWitness {
         || !contract.hasPqWitnessKey() || !key.getUnknownFields().asMap().isEmpty()
         || key.getVersion() <= 0 || key.getVersion() - 1 != active.getVersion()
         || key.getActivationSlot() <= slot || key.getActivationSlot() > PostQuantum.MAX_XMSS_LEAF
-        || (account.hasNextPqWitnessKey() && pending.getActivationSlot() > slot)
+        || (witness.hasNextXmssKey() && pending.getActivationSlot() > slot)
         || key.getPublicKey().size() != PostQuantum.PUBLIC_KEY_BYTES
         || manager.getPqWitnessKeyStore().has(key.getPublicKey().toByteArray())) {
       throw new ContractValidateException("Invalid leanXMSS key registration");
@@ -79,8 +118,13 @@ public final class PostQuantumWitness {
       return;
     }
     PqWitnessKey key = contract.getPqWitnessKey();
-    capsule.setInstance(capsule.getInstance().toBuilder()
-        .setPqWitnessKey(activeKey(capsule, headSlot(manager))).setNextPqWitnessKey(key).build());
+    PqWitnessKey active = activeKey(capsule, headSlot(manager));
+    Account.Builder updated = capsule.getInstance().toBuilder();
+    Permission.Builder witness = updated.getWitnessPermissionBuilder().setNextXmssKey(key);
+    if (!active.getPublicKey().isEmpty()) {
+      witness.setXmssKey(active);
+    }
+    capsule.setInstance(updated.clearPqWitnessKey().clearNextPqWitnessKey().build());
     manager.getPqWitnessKeyStore().put(key.getPublicKey().toByteArray(),
         new BytesCapsule(new byte[]{1}));
   }

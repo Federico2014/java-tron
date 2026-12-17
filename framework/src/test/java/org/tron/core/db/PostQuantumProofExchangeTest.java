@@ -64,8 +64,7 @@ public class PostQuantumProofExchangeTest {
         builder.addTransactions(tx.addPqSignatures(ByteString.copyFrom(key.sign(message))));
       }
     }
-    BlockCapsule block = new BlockCapsule(PostQuantumBlockProof.commitClaims(builder.build(),
-        genesis));
+    BlockCapsule block = new BlockCapsule(builder.build());
     block.setMerkleRoot();
     return block;
   }
@@ -122,10 +121,10 @@ public class PostQuantumProofExchangeTest {
       // The signed header commits to ordering. The aggregate authenticates claim membership.
       assertThrows(ValidateSignatureException.class, () ->
           PostQuantumBlockProof.attachProof(reordered, proof.getProof(), 5, GENESIS));
-      Block otherClaims = PostQuantumBlockProof.commitClaims(
-          raw.toBuilder().removeTransactions(0).build(), GENESIS);
+      BlockCapsule subset = new BlockCapsule(raw.toBuilder().removeTransactions(0).build());
+      subset.setMerkleRoot();
       assertThrows(ValidateSignatureException.class, () ->
-          PostQuantumBlockProof.attachProof(otherClaims, proof.getProof(), 5, GENESIS));
+          PostQuantumBlockProof.attachProof(subset.getInstance(), proof.getProof(), 5, GENESIS));
       assertTrue(producer.sent.isEmpty());
       assertEquals(raw, target.select(remote, -1));
       assertEquals(source.select(local, 0), target.select(remote, 0));

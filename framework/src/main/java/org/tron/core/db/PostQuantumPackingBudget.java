@@ -26,7 +26,7 @@ final class PostQuantumPackingBudget {
     this.localOnly = localOnly;
     Block.Builder reserved = emptyBlock.toBuilder();
     BlockHeader.Builder header = reserved.getBlockHeaderBuilder().setPqWitnessSignature(XMSS);
-    header.getRawDataBuilder().setTxTrieRoot(ROOT).setPqClaimsHash(ROOT);
+    header.getRawDataBuilder().setTxTrieRoot(ROOT);
     if (accountStateRoot) {
       header.getRawDataBuilder().setAccountStateRoot(ROOT);
     }

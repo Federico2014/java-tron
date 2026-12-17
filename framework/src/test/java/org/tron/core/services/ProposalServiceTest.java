@@ -122,8 +122,9 @@ public class ProposalServiceTest extends BaseTest {
       dbManager.getWitnessScheduleStore().saveActiveWitnesses(Collections.singletonList(witness));
       dbManager.getAccountStore().put(witness.toByteArray(), new AccountCapsule(Account.newBuilder()
           .setAddress(witness)
-          .setNextPqWitnessKey(PqWitnessKey.newBuilder().setActivationSlot(activationSlot)
-              .setPublicKey(ByteString.copyFrom(new byte[32])))
+          .setWitnessPermission(AccountCapsule.createDefaultWitnessPermission(witness).toBuilder()
+              .setNextXmssKey(PqWitnessKey.newBuilder().setActivationSlot(activationSlot)
+                  .setPublicKey(ByteString.copyFrom(new byte[32]))))
           .build()));
       ProposalCapsule proposal = new ProposalCapsule(Proposal.newBuilder().setProposalId(1)
           .setExpirationTime(activationTime).addApprovals(witness)

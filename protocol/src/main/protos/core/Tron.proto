@@ -237,6 +237,7 @@ message Account {
 
   int64 delegated_frozenV2_balance_for_bandwidth = 36;
   int64 acquired_delegated_frozenV2_balance_for_bandwidth = 37;
+  // Previous demo layout. Read only until the next witness permission update.
   PqWitnessKey pq_witness_key = 61;
   PqWitnessKey next_pq_witness_key = 62;
 }
@@ -280,6 +281,9 @@ message Permission {
   int32 parent_id = 5;
   bytes operations = 6; //1 bit 1 contract
   repeated Key keys = 7;
+  // Witness only. Managed by XMSS registration, never assigned by a permission edit.
+  PqWitnessKey xmss_key = 8;
+  PqWitnessKey next_xmss_key = 9;
 }
 
 // Witness
@@ -451,6 +455,7 @@ message Transaction {
     bytes scripts = 12;
     int64 timestamp = 14;
     int64 fee_limit = 18;
+    // Full leanSPHINCS public keys in strictly increasing unsigned byte order.
     repeated bytes pq_signers = 19;
   }
 
@@ -522,8 +527,6 @@ message BlockHeader {
     bytes witness_address = 9;
     int32 version = 10;
     bytes accountStateRoot = 11;
-    bytes pq_proof_hash = 12;
-    bytes pq_claims_hash = 13;
   }
   raw raw_data = 1;
   bytes witness_signature = 2;

@@ -1080,7 +1080,7 @@ public class Manager {
       logger.info("Start to erase block: {}.", oldHeadBlock);
       khaosDb.pop();
       revokingStore.fastPop();
-      if (!oldHeadBlock.getInstance().getBlockHeader().getRawData().getPqClaimsHash().isEmpty()) {
+      if (PostQuantumBlockProof.hasClaims(oldHeadBlock.getInstance())) {
         pqArchive.discard(oldHeadBlock.getBlockId());
       }
       logger.info("End to erase block: {}.", oldHeadBlock);
@@ -1313,7 +1313,7 @@ public class Manager {
 
   private void trackPqBlock(BlockCapsule block) {
     if (block.getInstance().getPqProof().isEmpty()
-        && !block.getInstance().getBlockHeader().getRawData().getPqClaimsHash().isEmpty()) {
+        && PostQuantumBlockProof.hasClaims(block.getInstance())) {
       pqArchive.submit(block, getDynamicPropertiesStore().getTotalSignNum(),
           chainBaseManager.getGenesisBlockId().getBytes());
     }
@@ -1900,10 +1900,6 @@ public class Manager {
     session.reset();
     restoreDeferredTransactions(deferred);
 
-    if (useXmss) {
-      blockCapsule = new BlockCapsule(PostQuantumBlockProof.commitClaims(
-          blockCapsule.getInstance(), genesis));
-    }
     blockCapsule.setMerkleRoot();
     if (useXmss && !PostQuantumPackingBudget.fitsBeforeSigning(blockCapsule.getInstance())) {
       logger.error("Candidate block {} exceeds the size limit before signing",

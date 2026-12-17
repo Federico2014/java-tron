@@ -101,6 +101,10 @@ public class AccountPermissionUpdateActuator extends AbstractActuator {
     }
 
     long weightSum = 0;
+    if (permission.getType() != PermissionType.Witness
+        && (permission.hasXmssKey() || permission.hasNextXmssKey())) {
+      throw new ContractValidateException("XMSS keys belong to the witness permission");
+    }
     boolean pq = PostQuantumTransactions.hasPqKeys(permission);
     if (pq && (!dynamicStore.allowPostQuantum()
         || permission.getType() == PermissionType.Witness)) {

@@ -189,6 +189,11 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
       assertXmss(raw, xmss.publicKey(), activationSlot + 1);
       assertTrue(raw.getInstance().getPqProof().isEmpty());
       assertEquals(TRANSFER_COUNT, raw.getTransactions().size());
+      ByteString signer = ByteString.copyFrom(sphincs.publicKey());
+      for (Transaction tx : raw.getInstance().getTransactionsList()) {
+        assertEquals(1, tx.getRawData().getPqSignersCount());
+        assertEquals(signer, tx.getRawData().getPqSigners(0));
+      }
       assertTrue(PostQuantumPackingBudget.fitsBlock(raw.getInstance()));
       assertEquals(raw.getInstance(), chainBaseManager.getBlockStore()
           .get(raw.getBlockId().getBytes()).getInstance());

@@ -3,8 +3,50 @@
 This branch is for disposable, isolated test networks. It starts at
 `release_post_quantum` and reuses the XMSS registration, activation, wallet and
 lean-pq-bindings integration from `feat/lean-pq-signatures` (9bc7def516).
-Do not reuse a database, keys or peers from that experiment. The two demos
-use incompatible commitments under the same experimental activation numbers.
+Use a fresh chain, fresh keys and matching peers. Transactions from the
+experimental index-based build are incompatible with this format. Existing
+networks would need a separately gated protocol upgrade.
+
+## Registration and transaction public keys
+
+Both roles use `AccountPermissionUpdateContract`.
+
+- An SR registers a leanXMSS key with the owner-authorized
+  `pq_witness_key` and `pq_witness_possession` inputs. The account stores
+  the current and scheduled keys in `witness_permission.xmss_key` and
+  `witness_permission.next_xmss_key`. The block slot selects the effective
+  key. Registration still checks possession, version, activation slot and
+  key reuse. An ordinary permission edit may omit or echo these managed
+  fields. It cannot clear them or substitute another key. The existing
+  witness address remains available for legacy operations. The previous
+  account-level keys are read as a fallback and moved on a witness edit.
+- After activation a user binds leanSPHINCS public keys to the account's
+  Owner or Active permission entries. Each transaction selects a permission
+  by contract permission ID and lists the signers' full 32-byte public keys
+  in `raw_data.pq_signers` (field 19). Sort the keys in strictly increasing
+  unsigned lexicographic order **before** computing the transaction ID.
+  Supply one RAW signature per key in the same order.
+
+The transaction ID binds the signer list. Changing the order of keys in the
+account permission leaves the signed transaction unchanged. At execution,
+the node matches each public key to its current permission entry, checks the
+operation and sums the matching weights against the threshold.
+
+After commit, the producer can build the proof from the RAW block and genesis
+ID. Peers can reconstruct the ordered public keys and signing messages from
+the compact block and genesis ID. Neither step needs a snapshot of account
+permissions. A compact transaction needs its block proof for authentication.
+
+The SR signs a header containing `txTrieRoot`. Each leaf includes the transaction
+body, signer keys, ordinary signatures and results. Only `pq_signatures` are
+omitted. The transaction root binds the order while the proof authenticates
+the reconstructed claims. A verifier checks the root before accepting either
+encoding, including on direct replay. Replacing the signatures with a valid
+`Block.pq_proof` leaves the signed header and block ID unchanged.
+
+For example, a transfer under A, a permission update from A to B and a
+transfer under B carry A, A and B respectively. The aggregate covers all
+three. During replay, B only becomes authorized once the update executes.
 
 ## Run
 
@@ -21,6 +63,9 @@ It disables P2P. No external SR, wallet, seed or mainnet data is needed.
 
 # BlockStore flush and recovery with checkpoint versions 1 and 2
 ./gradlew :framework:test --tests org.tron.core.db.PostQuantumArchiveStoreTest
+
+# Key registration, rotation and same-block permission updates
+./gradlew :framework:test --tests org.tron.core.db.ManagerPostQuantumTest
 
 # One full block of 512 separately signed transfers
 ./gradlew :framework:test --tests org.tron.core.db.PostQuantumBlockProductionTest -DrunPqCapacityTest=true
@@ -45,13 +90,23 @@ node logs. Gradle may reuse a previous successful test result.
 
 Isolated runs on macOS ARM64, Corretto 17.0.21 and RocksDB produced these
 measurements. Times vary with machine load and exclude P2P distribution.
+The first row uses the current header. The other rows include the earlier
+32-byte digest in the header. All runs except the last use full public keys.
 
 | Date | Transfers | Local production | Background archive | RAW block | Proof | Archived block |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2026-12-17 (current) | 512 | 185 ms | 2,067 ms | 4,057,462 B | 203,084 B | 296,134 B |
 | 2026-12-16 | 512 | 263 ms | 2,033 ms | 4,057,496 B | 202,604 B | 295,688 B |
 | 2026-12-17 | 512 | 228 ms | 2,398 ms | 4,057,496 B | 204,364 B | 297,448 B |
+| 2026-12-17 (Witness Permission) | 512 | 208 ms | 2,010 ms | 4,057,496 B | 204,300 B | 297,384 B |
+| 2026-12-17 (indices) | 512 | 256 ms | 2,652 ms | 4,041,624 B | 203,820 B | 281,032 B |
 
-The 92.7% reduction compares serialized blocks, not total database size.
+Removing the header digest saved 34 B per RAW block in this fixture, including
+the field tag and length. Proof sizes and timings vary between runs. With the
+same header format, a single full key costs 35 B compared with 4 B for index 0,
+a difference of 15,872 B for 512 transfers.
+
+The current run reduced serialized block size by 92.7%, excluding database overhead.
 The next slot committed a RAW transaction with the archive executor stopped.
 
 ## What the test checks
@@ -63,10 +118,10 @@ The next slot committed a RAW transaction with the archive executor stopped.
    body (2,000,000 bytes), the difference in encoded size with all RAW
    witnesses (4,000,000 bytes) and each signer (512 maximum). Recheck size
    after execution and before reserving the XMSS leaf.
-3. Commit the ordered PQ claims and the Merkle root over transactions with
-   only `pq_signatures` removed. Preserve ordinary signatures and results.
-   Sign once. The header leaves `pq_proof_hash` empty. Verify individual RAW
-   signatures during transaction processing.
+3. Compute `txTrieRoot` over the ordered transactions with only
+   `pq_signatures` removed. Sign the header once. Verify individual RAW
+   signatures during execution. After commit, the node finds blocks that
+   need aggregation by checking the signer lists in the transactions.
 4. After the block commits, the producing SR submits its immutable snapshot to a bounded worker.
    Proof generation does not access the live stores. A busy or failed worker
    leaves the original block available. The test also simulates a compact
@@ -114,10 +169,10 @@ and generates a single proof after commit to isolate the two proof timings.
 | --- | --- |
 | `verifyUs` | Separate serial pass through PQ validation, including account lookup, permission checks and leanSPHINCS verification. |
 | `admitUs` | Admission through Manager.pushTransaction, including its own validation and speculative execution. Bypasses the Wallet pending queue cap. |
-| `packUs` | Manager.generateBlock, including transaction selection, execution, state and transaction roots, claims and XMSS signing. A 120 s deadline allows the complete tier to be measured. |
+| `packUs` | Manager.generateBlock, including transaction selection, execution, state and transaction roots, and XMSS signing. A 120 s deadline allows the complete tier to be measured. |
 | `commitUs` | Consensus.receiveBlock and Manager.pushBlock, including re-execution and local commit. Does not wait for solidification or a physical disk flush. |
 | `proveUs` | Rebuild messages from committed transactions, prove groups of up to 128 signatures and recursively merge up to 16 children at a time into one serialized root. |
-| `proofVerifyUs` | PostQuantumBlockProof.attachProof, including stripping RAW signatures, rebuilding claims, checking the header commitment and verifying the root proof. |
+| `proofVerifyUs` | PostQuantumBlockProof.attachProof, including stripping RAW signatures, checking the transaction root, rebuilding claims and verifying the aggregate proof. |
 | `heapStartKiB`, `heapPeakKiB` | Used Java heap at the start and sampled maximum. |
 | `rssStartKiB`, `rssPeakKiB` | Test JVM resident set including heap, native libraries and RocksDB. RSS already includes resident heap pages. |
 
@@ -129,10 +184,12 @@ with the 3 s slot. The independent verification pass, admission and asynchronous
 proof stages must not be added to that sum. This test does not measure sustained
 TPS, peer propagation or contention with a concurrent prover.
 
-### Local observations on 2026-12-17
+### Earlier measurements with full public keys
 
-One ascending run on macOS ARM64, Corretto 17 and RocksDB, with 18 logical
-CPUs and 48 GiB RAM. Times are milliseconds except for the prove column.
+Both four-tier runs below predate removal of the extra header digest.
+The full-key run took place on 2026-12-17 on macOS ARM64 with
+Corretto 17, RocksDB, 18 logical CPUs and 48 GiB RAM. Each tier ran once.
+Times are milliseconds except for the prove column.
 
 | Transfers | Verify | Admit | Pack | Commit | Pack + commit | Prove (s) | Verify proof |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -148,7 +205,7 @@ CPUs and 48 GiB RAM. Times are milliseconds except for the prove column.
 | 8,192 | 64,883,096 | 1,452,440 | 203,724 | 638.6 | 8.09 |
 | 11,285 | 89,379,656 | 1,999,901 | 204,908 | 860.0 | 7.77 |
 
-At 11,285 transfers the body had 99 bytes to spare. Including the proof
+With inline public keys the 11,285-transfer body had 99 bytes to spare. Including the proof
 field and its framing brought the archived block to 2,204,813 bytes.
 Packing and committing took 2.418 s, leaving 0.582 s in a 3 s slot before
 network propagation. The 8,192 and 11,285 tiers both exceeded 750 ms for the
@@ -159,6 +216,32 @@ At one block per SR every 81 s, the largest proof consumed about 94% of
 the interval. A 15–30 s backup delay would start redundant work on both
 larger tiers. Measure the tail latency under concurrent transaction load
 before setting a takeover delay or increasing node limits.
+
+### Historical comparison with signer indices
+
+A separate run on the same host and date used index 0 for each transfer.
+The current demo uses full keys. Both body sizes exclude signatures, proofs
+and proof framing. The other columns and timings below describe the index
+experiment only.
+
+| Transfers | Full-key body (B) | Indexed body (B) | Saved (B) | RAW (B) | Proof (B) | Peak heap (MiB) | Peak RSS (GiB) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,048 | 364,952 | 301,464 | 63,488 | 16,159,128 | 219,012 | 218.1 | 7.42 |
+| 4,096 | 727,448 | 600,472 | 126,976 | 32,315,800 | 196,392 | 359.2 | 7.46 |
+| 8,192 | 1,452,440 | 1,198,488 | 253,952 | 64,629,144 | 203,980 | 524.0 | 8.20 |
+| 11,285 | 1,999,901 | 1,650,066 | 349,835 | 89,029,821 | 204,396 | 890.9 | 8.55 |
+
+| Transfers | Verify (ms) | Admit (ms) | Pack (ms) | Commit (ms) | Pack + commit (ms) | Prove (s) | Verify proof (ms) |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 2,048 | 187.5 | 480.1 | 285.6 | 238.8 | 524.4 | 13.82 | 32.5 |
+| 4,096 | 347.2 | 804.2 | 501.3 | 435.4 | 936.7 | 24.03 | 25.3 |
+| 8,192 | 692.1 | 1667.2 | 967.8 | 854.8 | 1822.6 | 52.88 | 38.6 |
+| 11,285 | 971.4 | 2092.6 | 1210.2 | 1199.8 | 2410.0 | 72.37 | 45.7 |
+
+At 11,285 transfers the indexed body leaves 349,934 B in the 2 MB body
+budget. With the aggregate and its framing the block occupies 1,854,466 B.
+The live RAW block still exceeds the P2P limit. The storage result alone
+does not establish a higher sustained network TPS.
 
 ## SR proof distribution
 
@@ -175,9 +258,9 @@ distribution runs independently of block propagation and finality.
    stays silent for three seconds, the receiver can try another source.
    A response carries only the block ID and up to 512 KiB of proof bytes.
 4. The receiver checks the outstanding request and source, rebuilds the ordered
-   claims from its own block and chain genesis, then verifies the aggregate on
-   a separate worker. The signed header binds the order via `pq_claims_hash`.
-   The aggregate proves coverage of the claims. Only verified proofs are
+   claims from its own block and genesis ID, then verifies the aggregate
+   on a separate worker. The receiver checks the compact block against the
+   signed `txTrieRoot` before accepting the proof. Only verified proofs are
    relayed. A fork rollback drops the entry. Late results cannot restore a
    discarded block.
 5. Missing or invalid proofs leave the RAW block available. By default only

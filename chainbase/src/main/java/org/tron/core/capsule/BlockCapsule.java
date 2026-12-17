@@ -61,6 +61,8 @@ public class BlockCapsule implements ProtoCapsule<Block> {
   private BlockId blockId = new BlockId(Sha256Hash.ZERO_HASH, 0);
 
   private Block block;
+  // Only reuse network prevalidation for the exact same immutable protobuf.
+  private Block merkleValidatedBlock;
   private List<TransactionCapsule> transactions = new ArrayList<>();
   private boolean isSwitch;
   @Getter
@@ -195,7 +197,7 @@ public class BlockCapsule implements ProtoCapsule<Block> {
 
   public void verifyPqProof(boolean enabled, long maxSigners, byte[] genesis)
       throws ValidateSignatureException {
-    verifiedPqProof = PostQuantumBlockProof.verify(block, enabled, maxSigners, genesis);
+    verifiedPqProof = PostQuantumBlockProof.verify(this, enabled, maxSigners, genesis);
   }
 
   public void validateDeferredSignatureShape() throws ValidateSignatureException {
@@ -279,12 +281,20 @@ public class BlockCapsule implements ProtoCapsule<Block> {
   }
 
   public void validateMerkleRoot() throws BadBlockException {
+    Block snapshot = block;
+    if (snapshot == merkleValidatedBlock) {
+      return;
+    }
+    if (snapshot.getBlockHeader().getRawData().getTxTrieRoot().size() != Sha256Hash.LENGTH) {
+      throw new BadBlockException(CALC_MERKLE_ROOT_FAILED, "Invalid merkle root length");
+    }
     Sha256Hash actual = calcMerkleRoot();
     if (!actual.equals(getMerkleRoot())) {
       throw new BadBlockException(CALC_MERKLE_ROOT_FAILED,
           String.format("merkle root mismatch for block %d: expected %s, actual %s",
               getNum(), getMerkleRoot(), actual));
     }
+    merkleValidatedBlock = snapshot;
   }
 
   public void setMerkleRoot() {
@@ -400,6 +410,7 @@ public class BlockCapsule implements ProtoCapsule<Block> {
       builder.setBlockHeader(headerBuilder.build());
     }
     this.block = builder.build();
+    merkleValidatedBlock = null;
     logger.debug("Sanitized block {}, removed unknown fields: block={}, header={}, "
             + "witness signature length: {} -> {}",
         getBlockId().getString(), blockHasUnknown, headerHasUnknown,
