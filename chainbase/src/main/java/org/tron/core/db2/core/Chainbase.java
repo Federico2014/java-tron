@@ -10,8 +10,9 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
-
+import lombok.Setter;
 import org.tron.common.utils.ByteUtil;
 import org.tron.core.capsule.utils.MarketUtils;
 import org.tron.core.db2.common.IRevokingDB;
@@ -35,6 +36,20 @@ public class Chainbase implements IRevokingDB {
   private ThreadLocal<Cursor> cursor = new ThreadLocal<>();
   private ThreadLocal<Long> offset = new ThreadLocal<>();
   private Snapshot head;
+
+  /** Optional store-local encoding changes for records visible at the flush boundary. */
+  @FunctionalInterface
+  public interface FlushReplacements {
+    Map<WrappedByteArray, WrappedByteArray> select(Function<byte[], byte[]> read);
+  }
+
+  @Setter
+  private FlushReplacements flushReplacements;
+
+  Map<WrappedByteArray, WrappedByteArray> selectReplacements(Snapshot boundary) {
+    return flushReplacements == null ? Collections.emptyMap()
+        : flushReplacements.select(boundary::get);
+  }
 
   public Chainbase(Snapshot head) {
     this.head = head;

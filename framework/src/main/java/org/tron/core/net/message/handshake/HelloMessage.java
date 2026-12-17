@@ -58,6 +58,7 @@ public class HelloMessage extends TronMessage {
     Builder builder = Protocol.HelloMessage.newBuilder();
     builder.setFrom(fromEndpoint);
     builder.setVersion(Args.getInstance().getNodeP2pVersion());
+    builder.setSupportsPqProof(true);
     builder.setTimestamp(timestamp);
     builder.setGenesisBlockId(gBlockId);
     builder.setSolidBlockId(sBlockId);

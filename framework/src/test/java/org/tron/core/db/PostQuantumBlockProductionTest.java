@@ -27,6 +27,7 @@ import org.tron.api.GrpcAPI.Return;
 import org.tron.common.BaseMethodTest;
 import org.tron.common.crypto.ECKey;
 import org.tron.common.crypto.PostQuantum;
+import org.tron.consensus.Consensus;
 import org.tron.consensus.base.Param;
 import org.tron.consensus.base.Param.Miner;
 import org.tron.consensus.dpos.DposSlot;
@@ -64,10 +65,11 @@ import org.tron.protos.contract.BalanceContract.TransferContract;
 @Slf4j
 public class PostQuantumBlockProductionTest extends BaseMethodTest {
   private static final boolean FULL_CAPACITY = Boolean.getBoolean("runPqCapacityTest");
+  private static final boolean STAIRCASE = System.getProperty("pqStaircaseReport") != null;
   // At 32 signatures an aggregate is smaller than RAW even without recursive proving.
   private static final int TRANSFER_COUNT = FULL_CAPACITY
       ? PostQuantumBlockProof.MAX_CLAIMS : 32;
-  private static final long INITIAL_BALANCE = 10_000_000_000L;
+  private static final long INITIAL_BALANCE = STAIRCASE ? 1_000_000_000_000L : 10_000_000_000L;
   private static final String SIGNER_DIRECTORY = "tron.pq.xmss.signerDirectory";
 
   private final ECKey witness = new ECKey();
@@ -166,6 +168,14 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
       BlockCapsule firstXmss = produceNextBlock();
       assertXmss(firstXmss, xmss.publicKey(), activationSlot);
       assertEquals(1, firstXmss.getTransactions().size());
+      if (STAIRCASE) {
+        Miner miner = Param.getInstance().new Miner(witness.getPrivKeyBytes(), witnessAddress,
+            witnessAddress);
+        ByteString key = ByteString.copyFrom(sphincs.publicKey());
+        new PostQuantumStaircase(dbManager, context.getBean(Consensus.class), dposSlot, miner,
+            genesis).run(amount -> unsignedTransfer(key, amount));
+        return;
+      }
       long balanceBeforeTransfers = dbManager.getAccountStore().get(witness.getAddress())
           .getBalance();
 
@@ -273,17 +283,21 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     List<Transaction> signed = new ArrayList<>();
     ByteString publicKey = ByteString.copyFrom(key.publicKey());
     for (int amount = 1; amount <= count; ++amount) {
-      TransferContract transfer = TransferContract.newBuilder().setOwnerAddress(ownerAddress)
-          .setToAddress(witnessAddress).setAmount(amount).build();
-      TransactionCapsule tx = new TransactionCapsule(transfer, ContractType.TransferContract);
-      setReference(tx);
-      Transaction.Builder builder = tx.getInstance().toBuilder();
-      builder.getRawDataBuilder().addPqSigners(publicKey);
-      TransactionCapsule unsigned = new TransactionCapsule(builder.build());
-      byte[] message = PostQuantumTransactions.signingMessage(genesis, unsigned);
-      signed.add(builder.addPqSignatures(ByteString.copyFrom(key.sign(message))).build());
+      Transaction tx = unsignedTransfer(publicKey, amount);
+      byte[] message = PostQuantumTransactions.signingMessage(genesis, new TransactionCapsule(tx));
+      signed.add(tx.toBuilder().addPqSignatures(ByteString.copyFrom(key.sign(message))).build());
     }
     return signed;
+  }
+
+  private Transaction unsignedTransfer(ByteString publicKey, int amount) {
+    TransferContract transfer = TransferContract.newBuilder().setOwnerAddress(ownerAddress)
+        .setToAddress(witnessAddress).setAmount(amount).build();
+    TransactionCapsule tx = new TransactionCapsule(transfer, ContractType.TransferContract);
+    setReference(tx);
+    Transaction.Builder builder = tx.getInstance().toBuilder();
+    builder.getRawDataBuilder().addPqSigners(publicKey);
+    return builder.build();
   }
 
   private void setReference(TransactionCapsule tx) {

@@ -11,6 +11,7 @@ import java.io.File;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -285,10 +286,11 @@ public class SnapshotManager implements RevokingDatabase {
     return flushCount >= maxFlushCount;
   }
 
-  private void refresh() {
+  private void refresh(Map<Chainbase, Map<WrappedByteArray, WrappedByteArray>> replacements) {
     List<ListenableFuture<?>> futures = new ArrayList<>(dbs.size());
     for (Chainbase db : dbs) {
-      futures.add(flushServices.get(db.getDbName()).submit(() -> refreshOne(db)));
+      futures.add(flushServices.get(db.getDbName()).submit(() ->
+          refreshOne(db, replacements.getOrDefault(db, Collections.emptyMap()))));
     }
     Future<?> future = Futures.allAsList(futures);
     try {
@@ -301,7 +303,7 @@ public class SnapshotManager implements RevokingDatabase {
     }
   }
 
-  private void refreshOne(Chainbase db) {
+  void refreshOne(Chainbase db, Map<WrappedByteArray, WrappedByteArray> replacements) {
     if (Snapshot.isRoot(db.getHead())) {
       return;
     }
@@ -315,7 +317,7 @@ public class SnapshotManager implements RevokingDatabase {
       snapshots.add(next);
     }
 
-    root.merge(snapshots);
+    root.merge(snapshots, replacements);
 
     root.resetSolidity();
     if (db.getHead() == next) {
@@ -337,10 +339,10 @@ public class SnapshotManager implements RevokingDatabase {
         if (!isV2Open()) {
           deleteCheckpoint();
         }
-        createCheckpoint();
+        Map<Chainbase, Map<WrappedByteArray, WrappedByteArray>> replacements = createCheckpoint();
 
         long checkPointEnd = System.currentTimeMillis();
-        refresh();
+        refresh(replacements);
         flushCount = 0;
         logger.info("Flush cost: {} ms, create checkpoint cost: {} ms, refresh cost: {} ms.",
             System.currentTimeMillis() - start,
@@ -355,14 +357,15 @@ public class SnapshotManager implements RevokingDatabase {
     }
   }
 
-  public void createCheckpoint() {
+  public Map<Chainbase, Map<WrappedByteArray, WrappedByteArray>> createCheckpoint() {
     TronDatabase<byte[]> checkPointStore = null;
+    Map<Chainbase, Map<WrappedByteArray, WrappedByteArray>> replacements = new HashMap<>();
     try {
       Map<WrappedByteArray, WrappedByteArray> batch = new HashMap<>();
       for (Chainbase db : dbs) {
         Snapshot head = db.getHead();
         if (Snapshot.isRoot(head)) {
-          return;
+          return Collections.emptyMap();
         }
 
         String dbName = db.getDbName();
@@ -384,6 +387,17 @@ public class SnapshotManager implements RevokingDatabase {
                 WrappedByteArray.of(v.encode()));
           }
         }
+        // Freeze the choice once. A proof arriving during refresh belongs to the next
+        // checkpoint. Never mutate the live snapshots or read a newer, reversible layer.
+        if (flushCount > 0) {
+          Map<WrappedByteArray, WrappedByteArray> selected = db.selectReplacements(next);
+          if (!selected.isEmpty()) {
+            replacements.put(db, selected);
+            selected.forEach((key, bytes) -> batch.put(
+                WrappedByteArray.of(Bytes.concat(simpleEncode(dbName), key.getBytes())),
+                WrappedByteArray.of(Value.of(Value.Operator.PUT, bytes.getBytes()).encode())));
+          }
+        }
       }
       if (isV2Open()) {
         String dbName = String.valueOf(System.currentTimeMillis());
@@ -395,6 +409,7 @@ public class SnapshotManager implements RevokingDatabase {
       checkPointStore.updateByBatch(batch.entrySet().stream()
               .map(e -> Maps.immutableEntry(e.getKey().getBytes(), e.getValue().getBytes()))
               .collect(HashMap::new, (m, k) -> m.put(k.getKey(), k.getValue()), HashMap::putAll));
+      return replacements;
 
     } catch (Exception e) {
       throw new TronDBException(e);

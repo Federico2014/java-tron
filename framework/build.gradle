@@ -171,6 +171,38 @@ test {
     }
 }
 
+// Only the standalone load test sees the larger PQ limits. Compile both readers of the
+// inlined claim limit together and never put these classes on a node or normal test classpath.
+def pqSources = tasks.register('pqStaircaseSources', Sync) {
+    from('../chainbase/src/main/java') { include '**/PostQuantumBlockProof.java' }
+    from('src/main/java') { include '**/PostQuantumPackingBudget.java' }
+    into layout.buildDirectory.dir('pqStaircase/src')
+    filter { line ->
+        line.replace('MAX_CLAIMS = 512;', 'MAX_CLAIMS = 11_285;')
+            .replace('MAX_WITNESS_BYTES = 4_000_000;', 'MAX_WITNESS_BYTES = 88_000_000;')
+    }
+}
+def pqClasses = tasks.register('compilePqStaircase', JavaCompile) {
+    source pqSources
+    classpath = sourceSets.test.compileClasspath
+    options.annotationProcessorPath = configurations.testAnnotationProcessor
+    destinationDirectory = layout.buildDirectory.dir('pqStaircase/classes')
+}
+tasks.register('pqStaircase', Test) {
+    group = 'verification'
+    description = 'Measure four oversized PQ blocks on a disposable P2P-disabled chain'
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = files(pqClasses) + sourceSets.test.runtimeClasspath
+    filter { includeTestsMatching 'org.tron.core.db.PostQuantumBlockProductionTest' }
+    maxHeapSize = '4g'
+    maxParallelForks = 1
+    jacoco.enabled = false
+    systemProperty 'storage.db.engine', 'ROCKSDB'
+    systemProperty 'pqStaircaseReport', file("$buildDir/reports/pqStaircase.csv")
+    outputs.upToDateWhen { false }
+    testLogging.exceptionFormat = 'full'
+}
+
 tasks.register('testWithRocksDb', Test) {
     description = 'Run tests with RocksDB engine'
     group = 'verification'

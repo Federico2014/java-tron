@@ -17,6 +17,7 @@ import org.tron.common.parameter.CommonParameter;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.TronError;
 import org.tron.core.net.message.adv.TransactionMessage;
+import org.tron.core.net.messagehandler.PqProofMsgHandler;
 import org.tron.core.net.messagehandler.TransactionsMsgHandler;
 import org.tron.core.net.peer.PeerConnection;
 import org.tron.core.net.peer.PeerManager;
@@ -60,6 +61,9 @@ public class TronNetService {
   private TransactionsMsgHandler transactionsMsgHandler;
 
   @Autowired
+  private PqProofMsgHandler pqProofMsgHandler;
+
+  @Autowired
   private FetchBlockService fetchBlockService;
 
   private CommonParameter parameter = Args.getInstance();
@@ -101,6 +105,7 @@ public class TronNetService {
       peerStatusCheck.init();
       resilienceService.init();
       transactionsMsgHandler.init();
+      pqProofMsgHandler.init();
       fetchBlockService.init();
       nodePersistService.init();
       tronStatsManager.init();
@@ -119,6 +124,7 @@ public class TronNetService {
       return;
     }
     peerManagementService.close();
+    pqProofMsgHandler.close();
     PeerManager.close();
     tronStatsManager.close();
     nodePersistService.close();

@@ -33,6 +33,7 @@ import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.db.Manager;
+import org.tron.core.db.PostQuantumArchive;
 import org.tron.core.exception.AccountResourceInsufficientException;
 import org.tron.core.exception.BadBlockException;
 import org.tron.core.exception.BadItemException;
@@ -133,6 +134,10 @@ public class TronNetDelegate {
     } catch (Exception e) {
       logger.warn("hitThread interrupt error", e);
     }
+  }
+
+  public PostQuantumArchive getPqArchive() {
+    return dbManager.getPqArchive();
   }
 
   public Collection<PeerConnection> getActivePeer() {

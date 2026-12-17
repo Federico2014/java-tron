@@ -455,9 +455,9 @@ public class FetchInvDataMsgHandlerTest {
     FetchInvDataMsgHandler handler = new FetchInvDataMsgHandler();
     PeerConnection peer = Mockito.mock(PeerConnection.class);
 
-    // craft a FetchInvData whose enum type holds an undefined value (2)
+    // craft a FetchInvData whose enum type holds an undefined value (99)
     Protocol.Inventory inv = Protocol.Inventory.newBuilder()
-        .setTypeValue(2)
+        .setTypeValue(99)
         .addIds(com.google.protobuf.ByteString.copyFrom(new byte[32]))
         .build();
     FetchInvDataMessage msg = new FetchInvDataMessage(inv.toByteArray());

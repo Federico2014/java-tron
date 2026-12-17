@@ -2,6 +2,7 @@ package org.tron.core.net.peer;
 
 import static org.tron.core.net.message.MessageTypes.FETCH_INV_DATA;
 import static org.tron.core.net.message.MessageTypes.P2P_DISCONNECT;
+import static org.tron.core.net.message.MessageTypes.PQ_PROOF;
 import static org.tron.core.net.message.MessageTypes.SYNC_BLOCK_CHAIN;
 
 import com.google.common.cache.Cache;
@@ -205,6 +206,7 @@ public class PeerConnection {
         Args.getInstance().getRateLimiterFetchInvData());
     p2pRateLimiter.register(P2P_DISCONNECT.asByte(),
         Args.getInstance().getRateLimiterDisconnect());
+    p2pRateLimiter.register(PQ_PROOF.asByte(), 16);
   }
 
   /**

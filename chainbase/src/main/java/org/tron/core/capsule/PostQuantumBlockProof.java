@@ -83,20 +83,35 @@ public final class PostQuantumBlockProof {
       throw new ValidateSignatureException("Expected a committed RAW block");
     }
     verify(block, true, maxSigners, genesis);
-    Block.Builder result = block.toBuilder();
     List<Claim> claims = new ArrayList<>();
     List<byte[]> signatures = new ArrayList<>();
-    for (int i = 0; i < block.getTransactionsCount(); i++) {
-      Transaction tx = block.getTransactions(i);
+    for (Transaction tx : block.getTransactionsList()) {
       if (tx.getPqSignaturesCount() > 0) {
         appendClaims(tx, genesis, claims);
         tx.getPqSignaturesList().forEach(sig -> signatures.add(sig.toByteArray()));
+      }
+    }
+    ByteString proof = ByteString.copyFrom(PostQuantum.aggregateRecursively(claims, signatures));
+    return attachProof(block, proof, maxSigners, genesis);
+  }
+
+  /** Bind a local or remote proof to the ordered claims in our own committed snapshot. */
+  public static Block attachProof(Block block, ByteString proof, long maxSigners, byte[] genesis)
+      throws ValidateSignatureException {
+    if (proof.isEmpty() || proof.size() > MAX_PROOF_BYTES || !block.getPqProof().isEmpty()) {
+      throw new ValidateSignatureException("Invalid PQ proof or source block");
+    }
+    Block.Builder result = block.toBuilder().setPqProof(proof);
+    for (int i = 0; i < block.getTransactionsCount(); i++) {
+      Transaction tx = block.getTransactions(i);
+      if (tx.getPqSignaturesCount() > 0) {
         result.setTransactions(i, tx.toBuilder().clearPqSignatures());
       }
     }
-    result.setPqProof(ByteString.copyFrom(PostQuantum.aggregateRecursively(claims, signatures)));
     Block archived = result.build();
-    verify(archived, true, maxSigners, genesis);
+    if (verify(archived, true, maxSigners, genesis) == null) {
+      throw new ValidateSignatureException("Missing PQ claims");
+    }
     return archived;
   }
 

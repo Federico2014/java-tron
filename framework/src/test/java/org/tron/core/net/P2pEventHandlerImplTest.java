@@ -19,14 +19,17 @@ import org.tron.common.TestConstants;
 import org.tron.common.parameter.CommonParameter;
 import org.tron.common.utils.ReflectUtils;
 import org.tron.common.utils.Sha256Hash;
+import org.tron.core.capsule.BlockCapsule.BlockId;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.P2pException;
 import org.tron.core.net.message.MessageTypes;
 import org.tron.core.net.message.TronMessage;
 import org.tron.core.net.message.adv.FetchInvDataMessage;
 import org.tron.core.net.message.adv.InventoryMessage;
+import org.tron.core.net.message.adv.PqProofMessage;
 import org.tron.core.net.message.adv.TransactionsMessage;
 import org.tron.core.net.messagehandler.InventoryMsgHandler;
+import org.tron.core.net.messagehandler.PqProofMsgHandler;
 import org.tron.core.net.messagehandler.TransactionsMsgHandler;
 import org.tron.core.net.peer.PeerConnection;
 import org.tron.core.net.peer.PeerManager;
@@ -70,6 +73,34 @@ public class P2pEventHandlerImplTest extends BaseTest {
 
     verify(peer).disconnect(Protocol.ReasonCode.BAD_PROTOCOL);
     Mockito.verify(peer, Mockito.never()).getPeerStatistics();
+  }
+
+  @Test
+  public void testProofExchangeUsesDedicatedHandler() throws Exception {
+    PeerConnection peer = mock(PeerConnection.class);
+    PeerStatistics stats = new PeerStatistics();
+    Mockito.when(peer.getPeerStatistics()).thenReturn(stats);
+    P2pEventHandlerImpl handler = new P2pEventHandlerImpl();
+    PqProofMsgHandler proofs = mock(PqProofMsgHandler.class);
+    ReflectUtils.setFieldValue(handler, "pqProofMsgHandler", proofs);
+    Method process = handler.getClass()
+        .getDeclaredMethod("processMessage", PeerConnection.class, byte[].class);
+    process.setAccessible(true);
+    BlockId id = new BlockId(Sha256Hash.wrap(new byte[32]));
+    List<Sha256Hash> ids = Collections.singletonList(id);
+    for (TronMessage msg : new TronMessage[]{
+        new InventoryMessage(ids, InventoryType.PQ_PROOF),
+        new FetchInvDataMessage(ids, InventoryType.PQ_PROOF),
+        new PqProofMessage(id, ByteString.copyFromUtf8("proof"))}) {
+      process.invoke(handler, peer, msg.getSendBytes());
+      verify(proofs).processMessage(Mockito.same(peer),
+          Mockito.argThat(received -> received.getType() == msg.getType()));
+    }
+    Mockito.verify(peer, Mockito.never()).disconnect(Mockito.any());
+    Assert.assertEquals(0, stats.messageStatistics.tronInTrxInventoryElement.getCount(10));
+    Assert.assertEquals(0, stats.messageStatistics.tronInBlockInventoryElement.getCount(10));
+    Assert.assertEquals(0, stats.messageStatistics.tronInTrxFetchInvDataElement.getCount(10));
+    Assert.assertEquals(0, stats.messageStatistics.tronInBlockFetchInvDataElement.getCount(10));
   }
 
   @Test
@@ -266,9 +297,9 @@ public class P2pEventHandlerImplTest extends BaseTest {
         .getDeclaredMethod("processMessage", PeerConnection.class, byte[].class);
     method.setAccessible(true);
 
-    // craft an Inventory whose enum type holds an undefined value (2)
+    // craft an Inventory whose enum type holds an undefined value (99)
     Protocol.Inventory inv = Protocol.Inventory.newBuilder()
-        .setTypeValue(2)
+        .setTypeValue(99)
         .addIds(ByteString.copyFrom(new byte[32]))
         .build();
     InventoryMessage msg = new InventoryMessage(inv.toByteArray());

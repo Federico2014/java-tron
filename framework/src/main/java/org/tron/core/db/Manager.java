@@ -497,6 +497,7 @@ public class Manager {
     trieService.setChainBaseManager(chainBaseManager);
     revokingStore.disable();
     revokingStore.check();
+    getBlockStore().setArchiveSelector(read -> pqArchive.selectForFlush(chainBaseManager, read));
     chainBaseManager.initLowestBlockNumOfReceiptStore();
     transactionCache.initCache();
     rewardViCalService.init();
@@ -1079,6 +1080,9 @@ public class Manager {
       logger.info("Start to erase block: {}.", oldHeadBlock);
       khaosDb.pop();
       revokingStore.fastPop();
+      if (!oldHeadBlock.getInstance().getBlockHeader().getRawData().getPqClaimsHash().isEmpty()) {
+        pqArchive.discard(oldHeadBlock.getBlockId());
+      }
       logger.info("End to erase block: {}.", oldHeadBlock);
       if (autoStopTime > 0 && oldHeadBlock.getNum() <= latestSolidityNumShutDown) {
         latestSolidityNumShutDown = -1;
@@ -1228,6 +1232,7 @@ public class Manager {
           applyBlock(forkBlock.setSwitch(true));
           tmpSession.commit();
           item.commit(forkBlock);
+          trackPqBlock(forkBlock);
         } catch (Exception switchException) {
           Metrics.counterInc(MetricKeys.Counter.BLOCK_FORK, 1, MetricLabels.FAIL);
           MetricsUtil.meterMark(MetricsKey.BLOCKCHAIN_FAIL_FORK_COUNT);
@@ -1254,6 +1259,7 @@ public class Manager {
               applyBlock(khaosBlock.getBlk().setSwitch(true));
               tmpSession.commit();
               khaosDb.setHead(khaosBlock);
+              trackPqBlock(khaosBlock.getBlk());
             } catch (Exception restoreException) {
               restoreException.addSuppressed(switchException);
               logger.error("Failed to restore previous chain at block {}.",
@@ -1305,7 +1311,15 @@ public class Manager {
             || !block.getInstance().getBlockHeader().getPqWitnessSignature().isEmpty());
   }
 
-  PostQuantumArchive getPqArchive() {
+  private void trackPqBlock(BlockCapsule block) {
+    if (block.getInstance().getPqProof().isEmpty()
+        && !block.getInstance().getBlockHeader().getRawData().getPqClaimsHash().isEmpty()) {
+      pqArchive.submit(block, getDynamicPropertiesStore().getTotalSignNum(),
+          chainBaseManager.getGenesisBlockId().getBytes());
+    }
+  }
+
+  public PostQuantumArchive getPqArchive() {
     return pqArchive;
   }
 
@@ -1474,12 +1488,7 @@ public class Manager {
               clearSolidityContractTriggerCache(block.getNum());
               throw throwable;
             }
-            if (newBlock.getInstance().getPqProof().isEmpty()
-                && !newBlock.getInstance().getBlockHeader().getRawData().getPqClaimsHash()
-                    .isEmpty()) {
-              pqArchive.submit(newBlock, getDynamicPropertiesStore().getTotalSignNum(),
-                  chainBaseManager.getGenesisBlockId().getBytes());
-            }
+            trackPqBlock(newBlock);
             long newSolidNum = getDynamicPropertiesStore().getLatestSolidifiedBlockNum();
             blockTrigger(newBlock, oldSolidNum, newSolidNum);
           }
