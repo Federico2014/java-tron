@@ -818,6 +818,7 @@ message BlockExtention {
   repeated TransactionExtention transactions = 1;
   BlockHeader block_header = 2;
   bytes blockid = 3;
+  bytes pq_proof = 4;
 }
 
 message BlockListExtention {

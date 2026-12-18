@@ -70,6 +70,9 @@ public class SyncService {
 
   private final long syncFetchBatchNum = Args.getInstance().getSyncFetchBatchNum();
 
+  private static final int PQ_SYNC_WINDOW = 8;
+  private static final int PQ_BATCH_SIZE = 2;
+
   private final int maxPendingBlockSize = Args.getInstance().getMaxPendingBlockSize();
 
   private volatile long maxRequestedBlockNum = 0;
@@ -245,10 +248,11 @@ public class SyncService {
     Collection<PeerConnection> activePeers = tronNetDelegate.getActivePeer();
     int reqNum = activePeers.stream()
         .mapToInt(p -> p.getSyncBlockRequested().size()).sum();
-    int remainNum;
+    // Bound expanded RAW bytes in flight, including when syncing across activation.
+    boolean pqEnabled = tronNetDelegate.allowPostQuantum();
+    int outstanding;
     synchronized (blockJustReceived) {
-      remainNum = maxPendingBlockSize - reqNum
-          - blockJustReceived.size() - blockWaitToProcess.size();
+      outstanding = reqNum + blockJustReceived.size() + blockWaitToProcess.size();
     }
 
     HashMap<PeerConnection, List<BlockId>> send = new HashMap<>();
@@ -257,6 +261,12 @@ public class SyncService {
         .filter(peer -> peer.isNeedSyncFromPeer() && peer.isSyncIdle())
         .filter(peer -> peer.isFetchAble())
         .forEach(peer -> {
+          // A remote activation hint can only restrict downloads from that peer.
+          boolean pq = pqEnabled || peer.isPqSyncPeer();
+          int perPeer = pq ? PQ_BATCH_SIZE : MAX_BLOCK_FETCH_PER_PEER;
+          int limit = pq && maxPendingBlockSize > PQ_SYNC_WINDOW
+              ? PQ_SYNC_WINDOW : maxPendingBlockSize;
+          int remainNum = limit - outstanding;
           if (!send.containsKey(peer)) {
             send.put(peer, new LinkedList<>());
           }
@@ -273,7 +283,7 @@ public class SyncService {
               peer.getSyncBlockRequested().put(blockId, System.currentTimeMillis());
               send.get(peer).add(blockId);
               fetchingBlockSize[0]++;
-              if (send.get(peer).size() >= MAX_BLOCK_FETCH_PER_PEER) {
+              if (send.get(peer).size() >= perPeer) {
                 break;
               }
             }
@@ -341,7 +351,7 @@ public class SyncService {
             isProcessed[0] = true;
             BlockCapsule block;
             try {
-              block = new BlockMessage(unparsedBlock.getData()).getBlockCapsule();
+              block = BlockMessage.fromSyncQueue(unparsedBlock.getData());
             } catch (Exception e) {
               logger.warn("Deserialize block {} from {} failed",
                   blockId.getString(), peerConnection.getInetSocketAddress(), e);

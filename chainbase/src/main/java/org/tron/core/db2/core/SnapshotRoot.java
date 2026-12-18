@@ -2,6 +2,7 @@ package org.tron.core.db2.core;
 
 import com.google.common.collect.Maps;
 import com.google.common.collect.Streams;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -115,6 +116,11 @@ public class SnapshotRoot extends AbstractSnapshot<byte[], byte[]> {
   }
 
   public void merge(List<Snapshot> snapshots) {
+    merge(snapshots, Collections.emptyMap());
+  }
+
+  void merge(List<Snapshot> snapshots,
+      Map<WrappedByteArray, WrappedByteArray> replacements) {
     Map<WrappedByteArray, WrappedByteArray> batch = new HashMap<>();
     for (Snapshot snapshot : snapshots) {
       SnapshotImpl from = (SnapshotImpl) snapshot;
@@ -123,6 +129,7 @@ public class SnapshotRoot extends AbstractSnapshot<byte[], byte[]> {
               WrappedByteArray.of(e.getValue().getBytes())))
           .forEach(e -> batch.put(e.getKey(), e.getValue()));
     }
+    batch.putAll(replacements);
     if (needOptAsset()) {
       processAccount(batch);
     } else {

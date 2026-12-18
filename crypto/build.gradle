@@ -12,6 +12,7 @@ repositories {
 
 dependencies {
     api project(":common")
+    implementation 'com.github.Federico2014:lean-pq-bindings:10f723c'
 }
 
 jacocoTestReport {

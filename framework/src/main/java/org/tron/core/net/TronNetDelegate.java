@@ -29,9 +29,11 @@ import org.tron.core.ChainBaseManager;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.BlockCapsule.BlockId;
 import org.tron.core.capsule.PbftSignCapsule;
+import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.capsule.TransactionCapsule;
 import org.tron.core.config.args.Args;
 import org.tron.core.db.Manager;
+import org.tron.core.db.PostQuantumArchive;
 import org.tron.core.exception.AccountResourceInsufficientException;
 import org.tron.core.exception.BadBlockException;
 import org.tron.core.exception.BadItemException;
@@ -134,6 +136,18 @@ public class TronNetDelegate {
     }
   }
 
+  public Transaction getRawPostQuantumTransaction(Sha256Hash id) {
+    return dbManager.getRawPostQuantumTransaction(id);
+  }
+
+  public boolean allowPostQuantum() {
+    return chainBaseManager.getDynamicPropertiesStore().allowPostQuantum();
+  }
+
+  public PostQuantumArchive getPqArchive() {
+    return dbManager.getPqArchive();
+  }
+
   public Collection<PeerConnection> getActivePeer() {
     return TronNetService.getPeers();
   }
@@ -223,7 +237,11 @@ public class TronNetDelegate {
         case TRX:
           TransactionCapsule tx = chainBaseManager.getTransactionStore().get(hash.getBytes());
           if (tx != null) {
-            return new TransactionMessage(tx.getInstance());
+            Transaction standalone = PostQuantumTransactions.isAggregated(tx.getInstance())
+                ? dbManager.getRawPostQuantumTransaction(hash) : tx.getInstance();
+            if (standalone != null) {
+              return new TransactionMessage(standalone);
+            }
           }
           throw new StoreException();
         default:
@@ -341,8 +359,7 @@ public class TronNetDelegate {
   public void validSignature(BlockCapsule block) throws P2pException {
     boolean flag;
     try {
-      flag = block.validateSignature(dbManager.getDynamicPropertiesStore(),
-              dbManager.getAccountStore());
+      flag = dbManager.validateBlockSignature(block);
     } catch (Exception e) {
       throw new P2pException(TypeEnum.BLOCK_SIGN_INVALID, e);
     }
@@ -392,8 +409,16 @@ public class TronNetDelegate {
       }
     }
     validBlock(block);
-    validSignature(block);
+    if (!dbManager.deferPqBlockSignature(block)) {
+      validSignature(block);
+    }
     return activeWitness;
+  }
+
+  public boolean shouldRelayAfterApply(BlockCapsule block) {
+    return dbManager.deferPqBlockSignature(block)
+        || !block.getInstance().getBlockHeader().getPqWitnessSignature().isEmpty()
+        || !block.getInstance().getPqProof().isEmpty();
   }
 
   public PbftSignCapsule getBlockPbftCommitData(long blockNum) {
