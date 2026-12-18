@@ -19,11 +19,9 @@ public class PostQuantumPackingBudgetTest {
   @Test
   public void independentLimitsIncludeFramingAndCountEachSigner() {
     PostQuantumPackingBudget budget = new PostQuantumPackingBudget(
-        Block.getDefaultInstance(), true, true);
-    PostQuantumPackingBudget network = new PostQuantumPackingBudget(
-        Block.getDefaultInstance(), true, false);
-    assertFalse(network.fits(new Candidate(0, MAX_WITNESS_BYTES, 512)));
-    assertTrue(budget.fits(new Candidate(0, MAX_WITNESS_BYTES, 512)));
+        Block.getDefaultInstance(), true);
+    assertTrue(budget.fits(new Candidate(0, MAX_WITNESS_BYTES, 4096)));
+    assertFalse(budget.fits(new Candidate(0, 1, 4097)));
     assertFalse(budget.fits(new Candidate(0, MAX_WITNESS_BYTES + 1, 1)));
     assertFalse(budget.fits(new Candidate(BLOCK_SIZE, 0, 0)));
 

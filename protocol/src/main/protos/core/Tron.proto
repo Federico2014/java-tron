@@ -649,6 +649,17 @@ message HelloMessage {
   bytes codeVersion = 11;
   // This peer understands PQ_PROOF inventory, fetch and response messages.
   bool supports_pq_proof = 12;
+  bool supports_pq_witness = 13;
+  // Hint to limit outstanding sync downloads before reaching the activation block.
+  bool pq_active = 14;
+}
+
+// Little-endian bitmap of signer positions in transaction order.
+// An empty signatures field requests the positions. Replies carry fixed-width signatures.
+message PqWitness {
+  bytes block_id = 1;
+  bytes positions = 2;
+  bytes signatures = 3;
 }
 
 message PqProof {

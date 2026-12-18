@@ -83,23 +83,32 @@ public final class PostQuantum {
   }
 
   public static byte[] aggregateRecursively(List<Claim> claims, List<byte[]> signatures) {
-    int size = claims.size();
-    if (size <= SPHINCS_CLAIMS_PER_LEAF_PROOF) {
-      return aggregate(claims, signatures);
+    if (claims.size() != signatures.size()) {
+      throw new IllegalArgumentException("Mismatched claim and signature counts");
     }
-    if (size > SPHINCS_CLAIMS_PER_LEAF_PROOF * MAX_RECURSIVE_CHILDREN) {
-      throw new IllegalArgumentException("Too many claims for a recursive aggregate");
+    try (Aggregate proof = proveTree(claims, signatures, 0, claims.size())) {
+      return proof.toBytes();
+    }
+  }
+
+  private static Aggregate proveTree(List<Claim> claims, List<byte[]> signatures, int from,
+      int to) {
+    int size = to - from;
+    if (size <= SPHINCS_CLAIMS_PER_LEAF_PROOF) {
+      return proveRange(claims, signatures, from, to);
+    }
+    int stride = SPHINCS_CLAIMS_PER_LEAF_PROOF;
+    while ((long) stride * MAX_RECURSIVE_CHILDREN < size) {
+      stride *= MAX_RECURSIVE_CHILDREN;
     }
     List<Aggregate> children = new ArrayList<>();
     try {
-      for (int start = 0; start < size; start += SPHINCS_CLAIMS_PER_LEAF_PROOF) {
-        int end = start + SPHINCS_CLAIMS_PER_LEAF_PROOF;
-        children.add(proveRange(claims, signatures, start, end < size ? end : size));
+      for (int start = from; start < to; ) {
+        int end = to - start > stride ? start + stride : to;
+        children.add(proveTree(claims, signatures, start, end));
+        start = end;
       }
-      try (Aggregate root = LeanPq.aggregate(children, Collections.emptyList(),
-          Collections.emptyList())) {
-        return root.toBytes();
-      }
+      return LeanPq.aggregate(children, Collections.emptyList(), Collections.emptyList());
     } finally {
       children.forEach(Aggregate::close);
     }

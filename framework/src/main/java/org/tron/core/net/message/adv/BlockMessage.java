@@ -11,7 +11,9 @@ import org.tron.common.utils.Sha256Hash;
 import org.tron.core.Constant;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.BlockCapsule.BlockId;
+import org.tron.core.capsule.PostQuantumBlockProof;
 import org.tron.core.capsule.TransactionCapsule;
+import org.tron.core.db.PostQuantumPackingBudget;
 import org.tron.core.exception.P2pException;
 import org.tron.core.exception.P2pException.TypeEnum;
 import org.tron.core.net.message.MessageTypes;
@@ -29,20 +31,74 @@ public class BlockMessage extends TronMessage {
       | WireFormat.WIRETYPE_LENGTH_DELIMITED;
 
   private BlockCapsule block;
+  private volatile BlockMessage witnessBody;
 
   public BlockMessage(byte[] data) throws Exception {
+    this(data, false);
+  }
+
+  /** Only for bytes already accepted and reconstructed by the block handler. */
+  public static BlockCapsule fromSyncQueue(byte[] data) throws Exception {
+    return new BlockMessage(data, true).getBlockCapsule();
+  }
+
+  private BlockMessage(byte[] data, boolean queued) throws Exception {
     super(data);
-    precheck(data);
+    precheck(data, queued);
     this.type = MessageTypes.BLOCK.asByte();
     this.block = new BlockCapsule(getCodedInputStream(data));
+    if (data.length > MAX_BLOCK_SIZE && !(queued
+        ? PostQuantumPackingBudget.fitsBlock(block.getInstance()) : isBoundedArchive())) {
+      throw new P2pException(TypeEnum.BAD_MESSAGE, "block size over limit");
+    }
     if (Message.isFilter()) {
       Message.compareBytes(data, block.getInstance().toByteArray());
       TransactionCapsule.validContractProto(block.getInstance().getTransactionsList());
     }
   }
 
-  private void precheck(byte[] data) throws IOException, P2pException {
-    if (data.length > MAX_BLOCK_SIZE) {
+  public boolean isBoundedArchive() {
+    Block archive = block.getInstance();
+    return !archive.getPqProof().isEmpty()
+        && archive.getPqProof().size() <= PostQuantumBlockProof.MAX_PROOF_BYTES
+        && PostQuantumBlockProof.hasClaims(archive)
+        && archive.getTransactionsList().stream().noneMatch(tx -> tx.getPqSignaturesCount() > 0)
+        && PostQuantumPackingBudget.fitsBlock(archive);
+  }
+
+  // Only one proof field may extend a wire block beyond its ordinary frame budget.
+  private boolean hasBoundedProof(byte[] bytes) {
+    if (bytes.length > MAX_BLOCK_SIZE + PostQuantumBlockProof.MAX_PROOF_BYTES) {
+      return false;
+    }
+    CodedInputStream input = CodedInputStream.newInstance(bytes);
+    int proofBytes = 0;
+    try {
+      int tag;
+      while ((tag = input.readTag()) != 0) {
+        if (tag == ((Block.PQ_PROOF_FIELD_NUMBER << 3) | WireFormat.WIRETYPE_LENGTH_DELIMITED)) {
+          if (proofBytes != 0) {
+            return false;
+          }
+          proofBytes = input.readRawVarint32();
+          if (proofBytes <= 0 || proofBytes > PostQuantumBlockProof.MAX_PROOF_BYTES) {
+            return false;
+          }
+          input.skipRawBytes(proofBytes);
+        } else if (!input.skipField(tag)) {
+          return false;
+        }
+      }
+      return bytes.length - proofBytes <= MAX_BLOCK_SIZE;
+    } catch (IOException e) {
+      return false;
+    }
+  }
+
+  private void precheck(byte[] data, boolean queued) throws IOException, P2pException {
+    if (data.length > MAX_BLOCK_SIZE && !(queued
+        ? data.length <= BLOCK_SIZE + PostQuantumPackingBudget.MAX_WITNESS_BYTES
+        : hasBoundedProof(data))) {
       throw new P2pException(TypeEnum.BAD_MESSAGE, "block size over limit");
     }
     CodedInputStream input = CodedInputStream.newInstance(data);
@@ -67,8 +123,24 @@ public class BlockMessage extends TronMessage {
     this.block = block;
   }
 
+  /** The inventory cache may serve this same immutable snapshot to many peers. */
+  public BlockMessage witnessBody() {
+    BlockMessage body = witnessBody;
+    if (body == null) {
+      Block snapshot = block.getInstance();
+      if (snapshot.getBlockHeader().getPqWitnessSignature().isEmpty()
+          || !snapshot.getPqProof().isEmpty() || !PostQuantumBlockProof.hasClaims(snapshot)) {
+        return this;
+      }
+      body = new BlockMessage(new BlockCapsule(PostQuantumBlockProof.withoutSignatures(snapshot)));
+      witnessBody = body;
+    }
+    return body;
+  }
+
   public void sanitize() {
     if (this.block.sanitize()) {
+      this.witnessBody = null;
       this.data = this.block.getData();
     }
   }

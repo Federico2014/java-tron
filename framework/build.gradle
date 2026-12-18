@@ -139,7 +139,7 @@ def configureTestTask = { Task t ->
         t.exclude 'org/tron/core/ShieldedTRC20BuilderTest.class'
         t.exclude 'org/tron/common/runtime/vm/WithdrawRewardTest.class'
     }
-    t.maxHeapSize = "512m"
+    t.maxHeapSize = Boolean.getBoolean('runPqCapacityTest') ? '4g' : '512m'
     t.maxParallelForks = Math.max(1, Math.min(4, Runtime.runtime.availableProcessors()))
     t.systemProperty 'runPrecompileBenchmark',
             System.getProperty('runPrecompileBenchmark', 'false')
@@ -178,8 +178,8 @@ def pqSources = tasks.register('pqStaircaseSources', Sync) {
     from('src/main/java') { include '**/PostQuantumPackingBudget.java' }
     into layout.buildDirectory.dir('pqStaircase/src')
     filter { line ->
-        line.replace('MAX_CLAIMS = 512;', 'MAX_CLAIMS = 11_285;')
-            .replace('MAX_WITNESS_BYTES = 4_000_000;', 'MAX_WITNESS_BYTES = 88_000_000;')
+        line.replace('MAX_CLAIMS = 4_096;', 'MAX_CLAIMS = 11_285;')
+            .replace('MAX_WITNESS_BYTES = 32_000_000;', 'MAX_WITNESS_BYTES = 88_000_000;')
     }
 }
 def pqClasses = tasks.register('compilePqStaircase', JavaCompile) {

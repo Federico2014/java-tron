@@ -23,10 +23,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.IntFunction;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.ethereum.leanpq.Aggregate;
 import org.ethereum.leanpq.LeanPq;
-import org.ethereum.leanpq.SignedMessage;
 import org.ethereum.leanpq.SphincsSecretKey;
+import org.tron.common.crypto.PostQuantum;
+import org.tron.common.crypto.PostQuantum.Claim;
 import org.tron.common.es.ExecutorServiceManager;
 import org.tron.common.math.StrictMathWrapper;
 import org.tron.consensus.Consensus;
@@ -46,8 +46,6 @@ import org.tron.protos.Protocol.Transaction;
 @RequiredArgsConstructor
 final class PostQuantumStaircase {
   private static final int[] SIZES = {2048, 4096, 8192, 11285};
-  private static final int LEAF_SIZE = 128;
-  private static final int FANOUT = 16;
   private final Manager manager;
   private final Consensus consensus;
   private final DposSlot slots;
@@ -69,7 +67,7 @@ final class PostQuantumStaircase {
     List<Transaction> signed = new ArrayList<>();
     for (int i = 0; i < SIZES.length; i++) {
       int count = SIZES[i];
-      extendFixture(signed, count, unsigned);
+      extendFixture(signed, count, unsigned, genesis);
       String row = measure(signed, i + 1);
       Files.write(report, Collections.singletonList(row), StandardCharsets.UTF_8,
           StandardOpenOption.APPEND);
@@ -77,8 +75,8 @@ final class PostQuantumStaircase {
     }
   }
 
-  private void extendFixture(List<Transaction> signed, int count,
-      IntFunction<Transaction> unsigned) throws Exception {
+  static void extendFixture(List<Transaction> signed, int count,
+      IntFunction<Transaction> unsigned, byte[] genesis) throws Exception {
     logger.info("PQ staircase preparing {} transfers", count);
     String name = "pq-fixture";
     int workers = StrictMathWrapper.min(12, Runtime.getRuntime().availableProcessors());
@@ -89,7 +87,8 @@ final class PostQuantumStaircase {
         // Only the test thread reads TAPOS and chain state.
         Transaction tx = unsigned.apply(i);
         futures.add(pool.submit(() -> {
-          byte[] message = message(tx);
+          byte[] message = PostQuantumTransactions.signingMessage(genesis,
+              new TransactionCapsule(tx));
           try (SphincsSecretKey key = SphincsSecretKey.fromSeed(new byte[32])) {
             return tx.toBuilder().addPqSignatures(ByteString.copyFrom(key.sign(message))).build();
           }
@@ -149,10 +148,7 @@ final class PostQuantumStaircase {
       assertTrue(PostQuantumPackingBudget.fitsBlock(raw));
       logger.info("PQ staircase proving {} transfers", count);
       long proving = System.nanoTime();
-      ByteString proof;
-      try (Aggregate root = prove(raw.getTransactionsList())) {
-        proof = ByteString.copyFrom(root.toBytes());
-      }
+      ByteString proof = prove(raw.getTransactionsList());
       long generated = System.nanoTime();
       Block archive = PostQuantumBlockProof.attachProof(raw, proof, maxSigners, genesis);
       long checked = System.nanoTime();
@@ -178,30 +174,14 @@ final class PostQuantumStaircase {
   }
 
   // Keep only one path of child groups live. Each native parent takes at most 16 children.
-  private Aggregate prove(List<Transaction> transactions) {
-    int count = transactions.size();
-    if (count <= LEAF_SIZE) {
-      List<SignedMessage> leaf = new ArrayList<>();
-      for (Transaction tx : transactions) {
-        leaf.add(new SignedMessage(tx.getRawData().getPqSigners(0).toByteArray(),
-            message(tx), tx.getPqSignatures(0).toByteArray()));
-      }
-      return LeanPq.aggregate(Collections.emptyList(), Collections.emptyList(), leaf);
+  private ByteString prove(List<Transaction> transactions) {
+    List<Claim> claims = new ArrayList<>(transactions.size());
+    List<byte[]> signatures = new ArrayList<>(transactions.size());
+    for (Transaction tx : transactions) {
+      claims.add(new Claim(tx.getRawData().getPqSigners(0).toByteArray(), message(tx)));
+      signatures.add(tx.getPqSignatures(0).toByteArray());
     }
-    int stride = LEAF_SIZE;
-    while (stride * FANOUT < count) {
-      stride *= FANOUT;
-    }
-    List<Aggregate> children = new ArrayList<>();
-    try {
-      for (int from = 0; from < count; from += stride) {
-        int end = from + stride;
-        children.add(prove(transactions.subList(from, end < count ? end : count)));
-      }
-      return LeanPq.aggregate(children, Collections.emptyList(), Collections.emptyList());
-    } finally {
-      children.forEach(Aggregate::close);
-    }
+    return ByteString.copyFrom(PostQuantum.aggregateRecursively(claims, signatures));
   }
 
   private static final class Memory implements AutoCloseable {

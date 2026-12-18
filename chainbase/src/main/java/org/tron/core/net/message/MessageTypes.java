@@ -37,6 +37,8 @@ public enum MessageTypes {
 
   PQ_PROOF(0x15),
 
+  PQ_WITNESS(0x16),
+
   P2P_HELLO(0x20),
 
   P2P_DISCONNECT(0x21),

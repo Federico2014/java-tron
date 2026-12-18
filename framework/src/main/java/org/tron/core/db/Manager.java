@@ -240,7 +240,7 @@ public class Manager {
   private JournaledXmssSigner pqSigner;
   private ByteString pqSignerKey;
   private final Cache<Sha256Hash, Transaction> pqRawTransactions = CacheBuilder.newBuilder()
-      .maximumWeight(32L * 1024 * 1024)
+      .maximumWeight(64L * 1024 * 1024)
       .weigher((Sha256Hash id, Transaction tx) -> tx.getSerializedSize())
       .expireAfterWrite(30, TimeUnit.MINUTES).build();
   private String validateSignName = "validate-sign";
@@ -1770,7 +1770,7 @@ public class Manager {
 
     PostQuantumPackingBudget pqBudget = !useXmss ? null
         : new PostQuantumPackingBudget(blockCapsule.getInstance(),
-            getDynamicPropertiesStore().allowAccountStateRoot(), Args.getInstance().isP2pDisable());
+            getDynamicPropertiesStore().allowAccountStateRoot());
     session.setValue(revokingStore.buildSession());
     accountStateCallBack.preExecute(blockCapsule);
     HistoryBlockHashUtil.write(this, blockCapsule);

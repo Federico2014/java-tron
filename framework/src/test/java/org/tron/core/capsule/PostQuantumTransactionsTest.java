@@ -92,7 +92,7 @@ public class PostQuantumTransactionsTest {
 
   @Test
   public void blockChecksAggregateClaimLimitsBeforeVerifyingProof() {
-    int limit = 512;
+    int limit = PostQuantumBlockProof.MAX_CLAIMS;
     byte[] genesis = new byte[32];
     Transaction raw = transaction(PUBLIC_KEY);
     Block.Builder block = Block.newBuilder();

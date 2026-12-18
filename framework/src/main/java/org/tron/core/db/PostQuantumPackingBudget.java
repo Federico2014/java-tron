@@ -12,18 +12,16 @@ import org.tron.protos.Protocol.BlockHeader;
 import org.tron.protos.Protocol.Transaction;
 
 /** Charge the same logical RAW witness on live blocks and proof-only replay. */
-final class PostQuantumPackingBudget {
-  static final int MAX_WITNESS_BYTES = 4_000_000;
+public final class PostQuantumPackingBudget {
+  public static final int MAX_WITNESS_BYTES = 32_000_000;
   private static final ByteString ROOT = ByteString.copyFrom(new byte[32]);
   private static final ByteString XMSS = ByteString.copyFrom(
       new byte[PostQuantum.XMSS_SIGNATURE_BYTES]);
-  private final boolean localOnly;
   private long bodyBytes;
   private long witnessBytes;
   private int claims;
 
-  PostQuantumPackingBudget(Block emptyBlock, boolean accountStateRoot, boolean localOnly) {
-    this.localOnly = localOnly;
+  PostQuantumPackingBudget(Block emptyBlock, boolean accountStateRoot) {
     Block.Builder reserved = emptyBlock.toBuilder();
     BlockHeader.Builder header = reserved.getBlockHeaderBuilder().setPqWitnessSignature(XMSS);
     header.getRawDataBuilder().setTxTrieRoot(ROOT);
@@ -56,11 +54,7 @@ final class PostQuantumPackingBudget {
   }
 
   boolean fits(Candidate candidate) {
-    // The demo keeps the existing P2P decoder limit. Only the isolated node can produce
-    // a larger RAW encoding until peers support separate witness messages.
-    long combined = bodyBytes + candidate.body + witnessBytes + candidate.witness;
-    return (localOnly || combined <= ChainConstant.BLOCK_SIZE)
-        && bodyBytes + candidate.body <= ChainConstant.BLOCK_SIZE
+    return bodyBytes + candidate.body <= ChainConstant.BLOCK_SIZE
         && witnessBytes + candidate.witness <= MAX_WITNESS_BYTES
         && candidate.claims <= PostQuantumBlockProof.MAX_CLAIMS - claims;
   }
@@ -77,7 +71,7 @@ final class PostQuantumPackingBudget {
     return fitsBlock(signed.build());
   }
 
-  static boolean fitsBlock(Block block) {
+  public static boolean fitsBlock(Block block) {
     long body = block.toBuilder().clearPqProof().clearTransactions().build().getSerializedSize();
     long witness = 0;
     int count = 0;

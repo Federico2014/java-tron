@@ -136,6 +136,14 @@ public class TronNetDelegate {
     }
   }
 
+  public Transaction getRawPostQuantumTransaction(Sha256Hash id) {
+    return dbManager.getRawPostQuantumTransaction(id);
+  }
+
+  public boolean allowPostQuantum() {
+    return chainBaseManager.getDynamicPropertiesStore().allowPostQuantum();
+  }
+
   public PostQuantumArchive getPqArchive() {
     return dbManager.getPqArchive();
   }

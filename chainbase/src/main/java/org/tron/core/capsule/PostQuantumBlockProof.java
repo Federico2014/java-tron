@@ -14,7 +14,7 @@ import org.tron.protos.Protocol.Transaction;
 
 /** The signed transaction root binds the keys and transaction order across both encodings. */
 public final class PostQuantumBlockProof {
-  public static final int MAX_CLAIMS = 512;
+  public static final int MAX_CLAIMS = 4_096;
   public static final int MAX_PROOF_BYTES = 512 * 1024;
   private final Set<Transaction.raw> covered;
 
@@ -108,18 +108,23 @@ public final class PostQuantumBlockProof {
     if (proof.isEmpty() || proof.size() > MAX_PROOF_BYTES || !block.getPqProof().isEmpty()) {
       throw new ValidateSignatureException("Invalid PQ proof or source block");
     }
-    Block.Builder result = block.toBuilder().setPqProof(proof);
+    Block archived = withoutSignatures(block).toBuilder().setPqProof(proof).build();
+    if (verify(archived, true, maxSigners, genesis) == null) {
+      throw new ValidateSignatureException("Missing PQ claims");
+    }
+    return archived;
+  }
+
+  /** Preserve transaction results, legacy signatures, header and ordering on both paths. */
+  public static Block withoutSignatures(Block block) {
+    Block.Builder result = block.toBuilder();
     for (int i = 0; i < block.getTransactionsCount(); i++) {
       Transaction tx = block.getTransactions(i);
       if (tx.getPqSignaturesCount() > 0) {
         result.setTransactions(i, tx.toBuilder().clearPqSignatures());
       }
     }
-    Block archived = result.build();
-    if (verify(archived, true, maxSigners, genesis) == null) {
-      throw new ValidateSignatureException("Missing PQ claims");
-    }
-    return archived;
+    return result.build();
   }
 
   private static void appendClaims(Transaction tx, byte[] genesis, List<Claim> claims) {

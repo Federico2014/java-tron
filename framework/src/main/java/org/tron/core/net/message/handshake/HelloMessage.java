@@ -59,6 +59,10 @@ public class HelloMessage extends TronMessage {
     builder.setFrom(fromEndpoint);
     builder.setVersion(Args.getInstance().getNodeP2pVersion());
     builder.setSupportsPqProof(true);
+    builder.setSupportsPqWitness(true);
+    if (chainBaseManager.getDynamicPropertiesStore() != null) {
+      builder.setPqActive(chainBaseManager.getDynamicPropertiesStore().allowPostQuantum());
+    }
     builder.setTimestamp(timestamp);
     builder.setGenesisBlockId(gBlockId);
     builder.setSolidBlockId(sBlockId);

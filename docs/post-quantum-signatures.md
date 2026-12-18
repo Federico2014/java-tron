@@ -48,6 +48,50 @@ For example, a transfer under A, a permission update from A to B and a
 transfer under B carry A, A and B respectively. The aggregate covers all
 three. During replay, B only becomes authorized once the update executes.
 
+## Live block propagation
+
+On the experimental PQ chain a producer can pack up to **4,096 single-signature
+transfers per block**, subject to the selection deadline and both byte budgets.
+At three seconds per slot that is a capacity of **1,365 transactions/s**.
+Multisig transactions consume one position per signer. Wallet admission,
+gossip, execution and propagation can all reduce sustained throughput.
+
+Use matching builds on every node. For an isolated load test, add the following
+overrides to the node configuration. They leave the repository defaults alone.
+The default Wallet pending limit is 2,000 and the default per-peer transaction
+inventory limit is 1,000/s. Size the heap and native memory for the workload.
+
+```hocon
+node.maxTransactionPendingSize = 8192
+node.maxTps = 2000
+```
+
+1. A peer advertises `supports_pq_witness` in Hello. The producer commits
+   the RAW block and sends a normal `BLOCK` containing the signed header and
+   ordered transactions without `pq_signatures`. This applies to inventory
+   fetches, direct relay and sync. Ordinary signatures and results stay intact.
+   A peer without this capability can receive an inline block that fits the old
+   wire limit. Larger blocks require an upgrade.
+2. The receiver checks the request, header shape, transaction root and budgets.
+   It looks up admitted transactions by ID in a 64 MiB cache, matches the
+   complete raw data and copies only the signatures. A complete hit requires
+   no extra exchange.
+3. For misses, send one `PQ_WITNESS` request with the block ID and a little-endian
+   bitmap over signers in transaction order, then key order. The sender serves
+   only a block it just offered to that peer, once. Replies identify the same
+   block and a subset of requested positions. Each frame holds at most 256
+   fixed-width signatures, below 2 MB. A completely cold 4,096-signature
+   download takes 16 replies and still transfers 31,703,040 signature bytes.
+4. Only after all positions are filled does the receiver complete the original
+   request and pass the restored block to normal validation. The node still
+   checks XMSS, each leanSPHINCS signature and the permissions at execution.
+   An archived block with a proof skips retrieval and goes through proof
+   validation. The proof has a separate 512 KiB allowance.
+5. Each connection retains up to four offers and four pending downloads for
+   30 seconds. Disconnect clears both. Sync normally requests two blocks at
+   a time per peer with an eight-block window when PQ is active. A peer's
+   `pq_active` hint limits downloads from that peer during initial sync.
+
 ## Run
 
 Use the JDK for your CPU (17 on ARM64, 8 on x86_64). The production test creates its own
@@ -67,11 +111,14 @@ It disables P2P. No external SR, wallet, seed or mainnet data is needed.
 # Key registration, rotation and same-block permission updates
 ./gradlew :framework:test --tests org.tron.core.db.ManagerPostQuantumTest
 
-# One full block of 512 separately signed transfers
+# In-memory peers, cold sync, partial hits, multisig and invalid frames
+./gradlew :framework:test --tests org.tron.core.net.peer.PqBlockExchangeTest
+
+# One full block of 4,096 separately signed transfers (4 GiB test JVM)
 ./gradlew :framework:test --tests org.tron.core.db.PostQuantumBlockProductionTest -DrunPqCapacityTest=true
 
 # Read the local measurements after the run
-grep -E 'PQ demo:|PQ archive ' framework/logs/tron-test.log | tail -2
+grep -E 'PQ demo:|PQ archive |PQ transport:' framework/logs/tron-test.log | tail -4
 
 # Other PQ, metering, activation and budget tests
 ./gradlew :crypto:test --tests org.tron.common.crypto.PostQuantumTest
@@ -83,19 +130,22 @@ scheduler. The transfer block gets a 750 ms **transaction selection** budget.
 `produceMs` measures local production through commit, including XMSS signing.
 `elapsedMs` measures the asynchronous archive job, including proof verification.
 Client signing happens beforehand. Neither figure measures propagation or
-sustained TPS. The two log lines can occur in either order relative to other
+sustained TPS. The log lines can occur in either order relative to other
 node logs. Gradle may reuse a previous successful test result.
 
 ## Sample run
 
 Isolated runs on macOS ARM64, Corretto 17.0.21 and RocksDB produced these
 measurements. Times vary with machine load and exclude P2P distribution.
-The first row uses the current header. The other rows include the earlier
-32-byte digest in the header. All runs except the last use full public keys.
+The first four rows use the current header. Earlier rows include an extra
+32-byte digest. All runs except the last use full public keys.
 
 | Date | Transfers | Local production | Background archive | RAW block | Proof | Archived block |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-12-17 (current) | 512 | 185 ms | 2,067 ms | 4,057,462 B | 203,084 B | 296,134 B |
+| 2026-12-18 (warm and cold) | 4,096 | 1,203 ms | 23,419 ms | 32,442,742 B | 196,136 B | 923,554 B |
+| 2026-12-18 (one signature fetched) | 4,096 | 1,001 ms | 21,985 ms | 32,442,742 B | 196,648 B | 924,066 B |
+| 2026-12-18 (initial capacity run) | 4,096 | 1,348 ms | 15,623 ms | 32,442,742 B | 195,144 B | 922,562 B |
+| 2026-12-17 | 512 | 185 ms | 2,067 ms | 4,057,462 B | 203,084 B | 296,134 B |
 | 2026-12-16 | 512 | 263 ms | 2,033 ms | 4,057,496 B | 202,604 B | 295,688 B |
 | 2026-12-17 | 512 | 228 ms | 2,398 ms | 4,057,496 B | 204,364 B | 297,448 B |
 | 2026-12-17 (Witness Permission) | 512 | 208 ms | 2,010 ms | 4,057,496 B | 204,300 B | 297,384 B |
@@ -106,8 +156,18 @@ the field tag and length. Proof sizes and timings vary between runs. With the
 same header format, a single full key costs 35 B compared with 4 B for index 0,
 a difference of 15,872 B for 512 transfers.
 
-The current run reduced serialized block size by 92.7%, excluding database overhead.
-The next slot committed a RAW transaction with the archive executor stopped.
+The 1,203 ms run included a 485 ms commit. After commit, the test passed
+the same 4,096 signed transfers through the message codecs twice. Sizes
+below are serialized payload bytes excluding message types and transport framing.
+
+| Missing signatures | Block body | Request | Replies | Total reply bytes |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 727,414 | 37 | 1 | 7,780 |
+| 4,096 | 727,414 | 549 | 16 | 31,708,045 |
+
+Both restored blocks matched the RAW block byte for byte. The next slot
+committed a RAW transaction with the archive executor stopped. These tests
+use simulated finality and do not measure sustained multi-node throughput.
 
 ## What the test checks
 
@@ -116,7 +176,7 @@ The next slot committed a RAW transaction with the archive executor stopped.
    transfers via Wallet. The test supplies the fork votes and pending proposal.
 2. Pack RAW transactions without waiting for a proof. Charge the canonical
    body (2,000,000 bytes), the difference in encoded size with all RAW
-   witnesses (4,000,000 bytes) and each signer (512 maximum). Recheck size
+   witnesses (32,000,000 bytes) and each signer (4,096 maximum). Recheck size
    after execution and before reserving the XMSS leaf.
 3. Compute `txTrieRoot` over the ordered transactions with only
    `pq_signatures` removed. Sign the header once. Verify individual RAW
@@ -124,9 +184,10 @@ The next slot committed a RAW transaction with the archive executor stopped.
    need aggregation by checking the signer lists in the transactions.
 4. After the block commits, the producing SR submits its immutable snapshot to a bounded worker.
    Proof generation does not access the live stores. A busy or failed worker
-   leaves the original block available. The test also simulates a compact
-   block round trip with one missing witness, using the local cache and the
-   producer's copy. A body alone cannot authorize execution.
+   leaves the original block available. The test exercises the block and
+   witness codecs with one forced cache miss. The capacity test also fetches
+   every signature, compares the restored bytes and decodes the sync queue
+   entry. A body alone cannot authorize execution.
 5. Simulate finality and a competing block at the same height. Select only a
    smaller verified proof for the matching canonical block ID. In a separate
    test directory, sync and re-read a staged file, verify its header, Merkle
@@ -154,8 +215,8 @@ memory in KiB and serialized sizes in bytes.
 The task compiles private copies of the packing budget and block proof checker
 under `framework/build/pqStaircase`. Only the load-test JVM loads them. It permits
 11,285 claims and 88,000,000 witness bytes, and keeps the 2,000,000-byte body
-and 512 KiB proof limits. P2P is disabled. These blocks exceed normal limits.
-The regular test suite, node binaries and production consensus rules are unchanged.
+and 512 KiB proof limits. P2P is disabled. Only the two higher tiers exceed
+the demo's normal signer and witness limits.
 
 The fixture activates PQ signing on a temporary RocksDB chain, signs distinct
 transfers between the same two funded accounts, and reuses their ordered prefix
@@ -240,8 +301,7 @@ experiment only.
 
 At 11,285 transfers the indexed body leaves 349,934 B in the 2 MB body
 budget. With the aggregate and its framing the block occupies 1,854,466 B.
-The live RAW block still exceeds the P2P limit. The storage result alone
-does not establish a higher sustained network TPS.
+This historical tier exceeds the current 4,096-signer limit.
 
 ## SR proof distribution
 
@@ -318,9 +378,9 @@ pending compression work and leave a block in RAW form indefinitely. There
 is no persistent backfill service. Replacing a value also does not guarantee
 immediate disk reclamation by the storage engine.
 
-The network codec still has its original size limit. With P2P enabled the
-local producer conservatively limits the combined RAW block to 2 MB. The
-larger separate budgets are exercised on the isolated node. The demo does
-not implement separate RAW witness requests or multi-node
-sync of large blocks. The simulated finality check and rewind are separate
-test steps, not a proposal to revert a finalized production block.
+Pre-propagating the signed transactions is important. A cold receiver needs
+about 85 Mbit/s just for the missing signatures to arrive in three seconds,
+before body transfer, validation, protocol overhead or other peers. A single
+prover receiving every full block at three-second intervals would fall behind.
+Measure cache-hit rates, propagation delays, missed slots and proof backlog
+on a multi-SR test network before using the capacity estimate for planning.

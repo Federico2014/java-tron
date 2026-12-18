@@ -201,6 +201,7 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
           fetchInvDataMsgHandler.processMessage(peer, msg);
           break;
         case BLOCK:
+        case PQ_WITNESS:
           blockMsgHandler.processMessage(peer, msg);
           break;
         case TRXS:
@@ -263,6 +264,7 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
       case SYNC_BLOCK_CHAIN:
       case BLOCK_CHAIN_INVENTORY:
       case BLOCK:
+      case PQ_WITNESS:
         flag = true;
         break;
       case FETCH_INV_DATA:

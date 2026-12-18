@@ -1,8 +1,10 @@
 package org.tron.core.db;
 
+import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 import static org.tron.core.config.Parameter.ChainConstant.BLOCK_PRODUCED_INTERVAL;
@@ -48,7 +50,10 @@ import org.tron.core.consensus.ConsensusService;
 import org.tron.core.exception.ContractValidateException;
 import org.tron.core.exception.ValidateSignatureException;
 import org.tron.core.net.TronNetDelegate;
+import org.tron.core.net.message.TronMessageFactory;
 import org.tron.core.net.message.adv.BlockMessage;
+import org.tron.core.net.message.adv.PqWitnessMessage;
+import org.tron.core.net.peer.PqBlockExchange;
 import org.tron.core.store.DynamicPropertiesStore;
 import org.tron.core.utils.ProposalUtil.ProposalType;
 import org.tron.protos.Protocol.Account;
@@ -69,7 +74,8 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
   // At 32 signatures an aggregate is smaller than RAW even without recursive proving.
   private static final int TRANSFER_COUNT = FULL_CAPACITY
       ? PostQuantumBlockProof.MAX_CLAIMS : 32;
-  private static final long INITIAL_BALANCE = STAIRCASE ? 1_000_000_000_000L : 10_000_000_000L;
+  private static final long INITIAL_BALANCE = STAIRCASE || FULL_CAPACITY
+      ? 1_000_000_000_000L : 10_000_000_000L;
   private static final String SIGNER_DIRECTORY = "tron.pq.xmss.signerDirectory";
 
   private final ECKey witness = new ECKey();
@@ -87,6 +93,9 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     Args.getInstance().getGenesisBlock().setTimestamp("1700000000000");
     Args.getInstance().minEffectiveConnection = 0;
     Args.getInstance().setP2pDisable(true);
+    if (FULL_CAPACITY) {
+      Args.getInstance().maxTransactionPendingSize = 8192;
+    }
     Args.getInstance().pendingTransactionTimeout = TimeUnit.MINUTES.toMillis(10);
   }
 
@@ -202,7 +211,11 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
       if (FULL_CAPACITY) {
         assertTrue(raw.getInstance().getSerializedSize() > BLOCK_SIZE);
       }
-      simulateWitnessRetrieval(raw);
+      BlockMessage offered = new BlockMessage(raw);
+      exchangeWitnesses(offered, false);
+      if (FULL_CAPACITY) {
+        exchangeWitnesses(offered, true);
+      }
       BlockCapsule archived = archiveAfterSimulatedFinality(raw);
       logger.info("PQ demo: transfers={} RAW={} archived={} proof={} produceMs={}",
           TRANSFER_COUNT, raw.getData().length, archived.getData().length,
@@ -284,9 +297,14 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     return tx.getInstance();
   }
 
-  private List<Transaction> signSphincsTransfers(SphincsSecretKey key, int count) {
+  private List<Transaction> signSphincsTransfers(SphincsSecretKey key, int count) throws Exception {
     List<Transaction> signed = new ArrayList<>();
     ByteString publicKey = ByteString.copyFrom(key.publicKey());
+    if (FULL_CAPACITY && count > 1) {
+      PostQuantumStaircase.extendFixture(signed, count,
+          amount -> unsignedTransfer(publicKey, amount), genesis);
+      return signed;
+    }
     for (int amount = 1; amount <= count; ++amount) {
       Transaction tx = unsignedTransfer(publicKey, amount);
       byte[] message = PostQuantumTransactions.signingMessage(genesis, new TransactionCapsule(tx));
@@ -318,28 +336,46 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
     assertTrue(result.getCode() + ": " + result.getMessage().toStringUtf8(), result.getResult());
   }
 
-  // Model a receiver with one cache miss. Only the body uses the current block message codec.
-  private void simulateWitnessRetrieval(BlockCapsule raw) throws Exception {
-    Block.Builder body = raw.getInstance().toBuilder();
-    for (Transaction.Builder tx : body.getTransactionsBuilderList()) {
-      tx.clearPqSignatures();
-    }
-    assertTrue(body.build().getSerializedSize() <= BLOCK_SIZE);
-    BlockCapsule received = new BlockMessage(body.build().toByteArray()).getBlockCapsule();
+  private void exchangeWitnesses(BlockMessage offered, boolean cold) throws Exception {
+    BlockCapsule raw = offered.getBlockCapsule();
+    PqBlockExchange producer = new PqBlockExchange();
+    PqBlockExchange receiver = new PqBlockExchange();
+    BlockMessage body = producer.offer(offered);
+    assertTrue(body.getData().length <= BLOCK_SIZE);
+    BlockCapsule received = ((BlockMessage) TronMessageFactory.create(body.getSendBytes()))
+        .getBlockCapsule();
     received.validateMerkleRoot();
     assertEquals(raw.getBlockId(), received.getBlockId());
     assertThrows(ValidateSignatureException.class,
         () -> received.verifyPqProof(true, properties.getTotalSignNum(), genesis));
-    Block.Builder restored = received.getInstance().toBuilder();
-    for (int i = 0; i < received.getTransactions().size(); i++) {
-      TransactionCapsule tx = received.getTransactions().get(i);
-      Transaction witness = i == 0 ? raw.getInstance().getTransactions(i)
-          : dbManager.getRawPostQuantumTransaction(tx.getTransactionId());
-      assertNotNull(witness);
-      assertEquals(tx.getInstance().getRawData(), witness.getRawData());
-      restored.getTransactionsBuilder(i).addAllPqSignatures(witness.getPqSignaturesList());
+    // Force a single miss on a warm node, then fetch all signatures on cold sync.
+    List<PqWitnessMessage> messages = new ArrayList<>();
+    assertNull(receiver.begin(received,
+        id -> cold || id.equals(raw.getTransactions().get(0).getTransactionId())
+            ? null : dbManager.getRawPostQuantumTransaction(id), messages::add));
+    assertEquals(1, messages.size());
+    PqWitnessMessage request = (PqWitnessMessage) TronMessageFactory.create(
+        messages.remove(0).getSendBytes());
+    int misses = cold ? TRANSFER_COUNT : 1;
+    assertEquals(misses, request.positions().cardinality());
+    assertTrue(request.positions().get(0));
+    producer.reply(request, messages::add);
+    assertEquals(1 + (misses - 1) / PqWitnessMessage.CHUNK_SIZE, messages.size());
+    int replyBytes = 0;
+    BlockMessage restored = null;
+    for (PqWitnessMessage frame : messages) {
+      assertNull(restored);
+      replyBytes += frame.getData().length;
+      PqWitnessMessage reply = (PqWitnessMessage) TronMessageFactory.create(frame.getSendBytes());
+      restored = receiver.receive(reply);
     }
-    assertEquals(raw.getInstance(), restored.build());
+    assertNotNull(restored);
+    assertArrayEquals(offered.getData(), restored.getData());
+    if (cold) {
+      assertEquals(raw.getInstance(), BlockMessage.fromSyncQueue(restored.getData()).getInstance());
+    }
+    logger.info("PQ transport: misses={} body={} request={} replies={} replyBytes={}",
+        misses, body.getData().length, request.getData().length, messages.size(), replyBytes);
   }
 
   private BlockCapsule archiveAfterSimulatedFinality(BlockCapsule raw) throws Exception {
