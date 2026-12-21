@@ -185,11 +185,11 @@ use simulated finality and do not measure sustained multi-node throughput.
    witness codecs with one forced cache miss. The capacity test also fetches
    every signature, compares the restored bytes and decodes the sync queue
    entry. A body alone cannot authorize execution.
-5. Simulate finality and a competing block at the same height. Select only a
-   smaller verified proof for the matching canonical block ID. In a separate
-   test directory, sync and re-read a staged file, verify its header, Merkle
-   root and proof, then atomically replace the RAW copy.
-6. Rewind the test chain to the same parent and replay the archived bytes.
+5. Confirm the live BlockStore still holds RAW. Attach the background proof to
+   a separate block for replay, then check its signed header and Merkle root.
+   The BlockStore flush tests separately exercise finality, competing block IDs,
+   compression and checkpoint recovery.
+6. Rewind the test chain to the same parent and replay the compact bytes.
    Check the XMSS signature, block ID, transaction IDs, nonempty account
    root, full account records, receipts and logical bandwidth. The journal
    must show no additional XMSS signing on replay.

@@ -208,18 +208,6 @@ public final class PostQuantumArchive implements AutoCloseable {
     return selected;
   }
 
-  // Caller supplies the canonical block at this height. Never select a proof by height alone.
-  Block select(BlockCapsule canonical, long solidHeight) {
-    Block raw = canonical.getInstance();
-    if (canonical.getNum() > solidHeight) {
-      return raw;
-    }
-    Entry entry = entries.get(canonical.getBlockId());
-    Block compact = entry == null ? null : entry.block;
-    return compact != null && !compact.getPqProof().isEmpty()
-        && compact.getSerializedSize() < raw.getSerializedSize() ? compact : raw;
-  }
-
   @Override
   public void close() {
     ExecutorServiceManager.shutdownAndAwaitTermination(verifier, VERIFY_NAME);

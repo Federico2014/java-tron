@@ -14,8 +14,6 @@ import com.google.protobuf.ByteString;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -216,7 +214,7 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
       if (FULL_CAPACITY) {
         exchangeWitnesses(offered, true);
       }
-      BlockCapsule archived = archiveAfterSimulatedFinality(raw);
+      BlockCapsule archived = awaitCompactBlock(raw);
       logger.info("PQ demo: transfers={} RAW={} archived={} proof={} produceMs={}",
           TRANSFER_COUNT, raw.getData().length, archived.getData().length,
           archived.getInstance().getPqProof().size(), produceMs);
@@ -236,7 +234,9 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
       assertXmss(next, xmss.publicKey(), activationSlot + 2);
       assertEquals(1, next.getInstance().getTransactionsCount());
       assertEquals(1, next.getInstance().getTransactions(0).getPqSignaturesCount());
-      assertEquals(next.getInstance(), dbManager.getPqArchive().select(next, next.getNum()));
+      assertTrue(dbManager.getPqArchive().proof(next.getBlockId()).isEmpty());
+      assertEquals(next.getInstance(), chainBaseManager.getBlockStore()
+          .get(next.getBlockId().getBytes()).getInstance());
     } finally {
       if (previousDirectory == null) {
         System.clearProperty(SIGNER_DIRECTORY);
@@ -378,38 +378,23 @@ public class PostQuantumBlockProductionTest extends BaseMethodTest {
         misses, body.getData().length, request.getData().length, messages.size(), replyBytes);
   }
 
-  private BlockCapsule archiveAfterSimulatedFinality(BlockCapsule raw) throws Exception {
-    // Model the archive in a separate directory. Do not rewrite the node's revocable BlockStore.
-    Path dir = temporaryFolder.newFolder("archive").toPath();
-    Path stored = Files.write(dir.resolve("block"), raw.getData());
+  private BlockCapsule awaitCompactBlock(BlockCapsule raw) throws Exception {
     PostQuantumArchive archive = dbManager.getPqArchive();
     long start = System.nanoTime();
-    Block selected;
-    do {
-      selected = archive.select(raw, raw.getNum());
-      if (!selected.getPqProof().isEmpty()) {
-        break;
-      }
+    ByteString proof;
+    while ((proof = archive.proof(raw.getBlockId())).isEmpty()) {
       assertTrue("Timed out waiting for the committed block's proof",
           System.nanoTime() - start < TimeUnit.MINUTES.toNanos(2));
       Thread.sleep(25);
-    } while (true);
-    assertEquals(raw.getInstance(), archive.select(raw, raw.getNum() - 1));
-    assertEquals(raw.getInstance(), Block.parseFrom(Files.readAllBytes(stored)));
-    BlockCapsule other = new BlockCapsule(raw.getInstance().toBuilder()
-        .setBlockHeader(raw.getInstance().getBlockHeader().toBuilder()
-            .setRawData(raw.getInstance().getBlockHeader().getRawData().toBuilder()
-                .setTimestamp(raw.getTimeStamp() + BLOCK_PRODUCED_INTERVAL))).build());
-    assertEquals(other.getInstance(), archive.select(other, raw.getNum()));
-    Path staged = Files.write(dir.resolve("proof"), selected.toByteArray(),
-        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE, StandardOpenOption.SYNC);
-    BlockCapsule check = new BlockCapsule(Files.readAllBytes(staged));
+    }
+    assertEquals(raw.getInstance(), chainBaseManager.getBlockStore()
+        .get(raw.getBlockId().getBytes()).getInstance());
+    Block compact = PostQuantumBlockProof.attachProof(raw.getInstance(), proof,
+        properties.getTotalSignNum(), genesis);
+    BlockCapsule check = new BlockMessage(compact.toByteArray()).getBlockCapsule();
     check.validateMerkleRoot();
     assertEquals(raw.getInstance().getBlockHeader(), check.getInstance().getBlockHeader());
-    assertNotNull(PostQuantumBlockProof.verify(check.getInstance(), true,
-        properties.getTotalSignNum(), genesis));
-    Files.move(staged, stored, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-    return new BlockMessage(Files.readAllBytes(stored)).getBlockCapsule();
+    return check;
   }
 
   private void assertEquivalentReplay(BlockCapsule raw, BlockCapsule archived) throws Exception {

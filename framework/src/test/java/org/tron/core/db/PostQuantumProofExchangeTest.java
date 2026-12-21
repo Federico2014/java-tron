@@ -126,12 +126,9 @@ public class PostQuantumProofExchangeTest {
       assertThrows(ValidateSignatureException.class, () ->
           PostQuantumBlockProof.attachProof(subset.getInstance(), proof.getProof(), 5, GENESIS));
       assertTrue(producer.sent.isEmpty());
-      assertEquals(raw, target.select(remote, -1));
-      assertEquals(source.select(local, 0), target.select(remote, 0));
-      assertFalse(target.select(remote, 0).getPqProof().isEmpty());
       target.discard(id);
       assertTrue(target.proof(id).isEmpty());
-      assertEquals(raw, target.select(remote, 0));
+      assertFalse(target.trackedBlocks().contains(id));
     }
   }
 
@@ -152,11 +149,10 @@ public class PostQuantumProofExchangeTest {
       await(() -> archive.waiting(id));
       assertTrue(archive.proof(id).isEmpty());
       assertTrue(next.sent.isEmpty());
-      assertEquals(raw, archive.select(block, 0));
       when(clock.read()).thenReturn(TimeUnit.SECONDS.toNanos(31));
       next.take(MessageTypes.INVENTORY);
-      assertFalse(archive.proof(id).isEmpty());
-      assertNotNull(PostQuantumBlockProof.verify(archive.select(block, 0), true, 5, GENESIS));
+      Block compact = PostQuantumBlockProof.attachProof(raw, archive.proof(id), 5, GENESIS);
+      assertTrue(compact.getSerializedSize() < raw.getSerializedSize());
     }
   }
 
