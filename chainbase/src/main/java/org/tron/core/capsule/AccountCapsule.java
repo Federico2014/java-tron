@@ -1305,8 +1305,7 @@ public class AccountCapsule implements ProtoCapsule<Account>, Comparable<Account
     builder.setOwnerPermission(owner);
     if (witness != null && builder.getIsWitness()) {
       witness = PostQuantumWitness.preserveKeys(this, witness);
-      builder.setWitnessPermission(witness.toBuilder().setId(1))
-          .clearPqWitnessKey().clearNextPqWitnessKey();
+      builder.setWitnessPermission(witness.toBuilder().setId(1));
     }
 
     builder.clearActivePermission();

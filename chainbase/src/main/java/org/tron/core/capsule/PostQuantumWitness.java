@@ -32,7 +32,7 @@ public final class PostQuantumWitness {
     if (capsule == null || slot <= 0 || slot > PostQuantum.MAX_XMSS_LEAF) {
       return PqWitnessKey.getDefaultInstance();
     }
-    Permission witness = signingPermission(capsule.getInstance());
+    Permission witness = capsule.getInstance().getWitnessPermission();
     PqWitnessKey pending = witness.getNextXmssKey();
     if (witness.hasNextXmssKey() && pending.getActivationSlot() <= slot) {
       return pending;
@@ -41,27 +41,10 @@ public final class PostQuantumWitness {
     return active.getActivationSlot() <= slot ? active : PqWitnessKey.getDefaultInstance();
   }
 
-  // The previous demo stored both keys directly on Account. Never combine two layouts.
-  private static Permission signingPermission(Account account) {
-    Permission witness = account.getWitnessPermission();
-    if (witness.hasXmssKey() || witness.hasNextXmssKey()
-        || (!account.hasPqWitnessKey() && !account.hasNextPqWitnessKey())) {
-      return witness;
-    }
-    Permission.Builder migrated = witness.toBuilder();
-    if (account.hasPqWitnessKey()) {
-      migrated.setXmssKey(account.getPqWitnessKey());
-    }
-    if (account.hasNextPqWitnessKey()) {
-      migrated.setNextXmssKey(account.getNextPqWitnessKey());
-    }
-    return migrated.build();
-  }
-
   // AccountPermissionUpdate replaces the entire permission. Its caller may omit or
   // echo managed fields, but changing either key requires the registration checks below.
   static Permission preserveKeys(AccountCapsule account, Permission replacement) {
-    Permission previous = signingPermission(account.getInstance());
+    Permission previous = account.getInstance().getWitnessPermission();
     Permission.Builder result = replacement.toBuilder().clearXmssKey().clearNextXmssKey();
     if (previous.hasXmssKey()) {
       result.setXmssKey(previous.getXmssKey());
@@ -79,7 +62,7 @@ public final class PostQuantumWitness {
   public static void validateRegistration(ChainBaseManager manager, AccountCapsule capsule,
       AccountPermissionUpdateContract contract, TransactionCapsule tx)
       throws ContractValidateException {
-    Permission witness = signingPermission(capsule.getInstance());
+    Permission witness = capsule.getInstance().getWitnessPermission();
     Permission input = contract.getWitness();
     if ((input.hasXmssKey() && (!witness.hasXmssKey()
         || !input.getXmssKey().equals(witness.getXmssKey())))
@@ -124,7 +107,7 @@ public final class PostQuantumWitness {
     if (!active.getPublicKey().isEmpty()) {
       witness.setXmssKey(active);
     }
-    capsule.setInstance(updated.clearPqWitnessKey().clearNextPqWitnessKey().build());
+    capsule.setInstance(updated.build());
     manager.getPqWitnessKeyStore().put(key.getPublicKey().toByteArray(),
         new BytesCapsule(new byte[]{1}));
   }

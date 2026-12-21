@@ -3,9 +3,7 @@
 This branch is for disposable, isolated test networks. It starts at
 `release_post_quantum` and reuses the XMSS registration, activation, wallet and
 lean-pq-bindings integration from `feat/lean-pq-signatures` (9bc7def516).
-Use a fresh chain, fresh keys and matching peers. Transactions from the
-experimental index-based build are incompatible with this format. Existing
-networks would need a separately gated protocol upgrade.
+Run the demo on a fresh chain with fresh keys and the same build on every peer.
 
 ## Registration and transaction public keys
 
@@ -18,8 +16,7 @@ Both roles use `AccountPermissionUpdateContract`.
   key. Registration still checks possession, version, activation slot and
   key reuse. An ordinary permission edit may omit or echo these managed
   fields. It cannot clear them or substitute another key. The existing
-  witness address remains available for legacy operations. The previous
-  account-level keys are read as a fallback and moved on a witness edit.
+  witness address remains available for legacy operations.
 - After activation a user binds leanSPHINCS public keys to the account's
   Owner or Active permission entries. Each transaction selects a permission
   by contract permission ID and lists the signers' full 32-byte public keys

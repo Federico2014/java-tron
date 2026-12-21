@@ -115,7 +115,6 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
           .getInstance().getWitnessPermission().getNextXmssKey());
 
       AccountCapsule registered = dbManager.getAccountStore().get(witness.getAddress());
-      assertFalse(registered.getInstance().hasNextPqWitnessKey());
       Permission original = registered.getPermissionById(1);
       AccountPermissionUpdateContract.Builder edit = update.toBuilder()
           .clearPqWitnessKey().clearPqWitnessPossession();
@@ -142,17 +141,17 @@ public class ManagerPostQuantumTest extends BaseMethodTest {
   }
 
   @Test
-  public void witnessEditMigratesBothKeysWithoutChangingTheirActivationSlots() {
+  public void witnessEditPreservesBothKeysAndTheirActivationSlots() {
     PqWitnessKey current = PqWitnessKey.newBuilder().setVersion(1).setActivationSlot(10)
         .setPublicKey(ByteString.copyFrom(new byte[32])).build();
     PqWitnessKey pending = current.toBuilder().setVersion(2).setActivationSlot(20).build();
+    Permission witnessPermission = AccountCapsule.createDefaultWitnessPermission(witnessAddress)
+        .toBuilder().setXmssKey(current).setNextXmssKey(pending).build();
     AccountCapsule sr = new AccountCapsule(Account.newBuilder().setAddress(witnessAddress)
-        .setIsWitness(true).setPqWitnessKey(current).setNextPqWitnessKey(pending).build());
+        .setIsWitness(true).setWitnessPermission(witnessPermission).build());
     assertEquals(current, PostQuantumWitness.activeKey(sr, 19));
     sr.updatePermissions(AccountCapsule.createDefaultOwnerPermission(witnessAddress),
         AccountCapsule.createDefaultWitnessPermission(ownerAddress), Collections.emptyList());
-    assertFalse(sr.getInstance().hasPqWitnessKey());
-    assertFalse(sr.getInstance().hasNextPqWitnessKey());
     assertEquals(current, sr.getPermissionById(1).getXmssKey());
     assertEquals(pending, sr.getPermissionById(1).getNextXmssKey());
     assertEquals(current, PostQuantumWitness.activeKey(sr, 19));

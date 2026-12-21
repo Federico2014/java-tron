@@ -237,9 +237,6 @@ message Account {
 
   int64 delegated_frozenV2_balance_for_bandwidth = 36;
   int64 acquired_delegated_frozenV2_balance_for_bandwidth = 37;
-  // Previous demo layout. Read only until the next witness permission update.
-  PqWitnessKey pq_witness_key = 61;
-  PqWitnessKey next_pq_witness_key = 62;
 }
 
 message PqWitnessKey {
