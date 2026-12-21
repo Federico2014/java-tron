@@ -12,12 +12,14 @@ import org.tron.common.utils.Sha256Hash;
 import org.tron.core.Constant;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.BlockCapsule.BlockId;
+import org.tron.core.capsule.PostQuantumTransactions;
 import org.tron.core.config.args.Args;
 import org.tron.core.exception.P2pException;
 import org.tron.core.exception.P2pException.TypeEnum;
 import org.tron.core.net.TronNetDelegate;
 import org.tron.core.net.message.TronMessage;
 import org.tron.core.net.message.adv.BlockMessage;
+import org.tron.core.net.message.adv.PqWitnessMessage;
 import org.tron.core.net.peer.Item;
 import org.tron.core.net.peer.PeerConnection;
 import org.tron.core.net.service.adv.AdvService;
@@ -56,6 +58,10 @@ public class BlockMsgHandler implements TronMsgHandler {
   @Override
   public void processMessage(PeerConnection peer, TronMessage msg) throws P2pException {
 
+    if (msg instanceof PqWitnessMessage) {
+      processWitness(peer, (PqWitnessMessage) msg);
+      return;
+    }
     BlockMessage blockMessage = (BlockMessage) msg;
     BlockId blockId = blockMessage.getBlockId();
 
@@ -66,7 +72,8 @@ public class BlockMsgHandler implements TronMsgHandler {
           "Invalid witness address size: " + witnessAddressSize);
     }
 
-    if (blockCapsule.getInstance().getSerializedSize() > maxBlockSize) {
+    if (blockCapsule.getInstance().getSerializedSize() > maxBlockSize
+        && !(peer.supportsPqWitness() && blockMessage.isBoundedArchive())) {
       logger.error("Receive bad block {} from peer {}, block size over limit",
               blockId, peer.getInetSocketAddress());
       throw new P2pException(TypeEnum.BAD_MESSAGE, "block size over limit");
@@ -82,7 +89,41 @@ public class BlockMsgHandler implements TronMsgHandler {
     check(peer, blockMessage);
 
     blockMessage.sanitize();
+    if (blockCapsule.getInstance().getPqProof().isEmpty()
+        && blockCapsule.getInstance().getTransactionsList().stream()
+            .anyMatch(PostQuantumTransactions::isAggregated)) {
+      requireWitnessSupport(peer);
+      tronNetDelegate.validBlock(blockCapsule);
+      blockMessage = peer.getPqExchange().begin(blockCapsule,
+          tronNetDelegate::getRawPostQuantumTransaction, peer::sendMessage);
+      if (blockMessage == null) {
+        return;
+      }
+    }
+    complete(peer, blockMessage);
+  }
 
+  private void requireWitnessSupport(PeerConnection peer) throws P2pException {
+    if (!peer.supportsPqWitness()) {
+      throw new P2pException(TypeEnum.BAD_MESSAGE, "PQ witness exchange was not negotiated");
+    }
+  }
+
+  private void processWitness(PeerConnection peer, PqWitnessMessage message) throws P2pException {
+    requireWitnessSupport(peer);
+    if (message.isRequest()) {
+      peer.getPqExchange().reply(message, peer::sendMessage);
+      return;
+    }
+    BlockMessage restored = peer.getPqExchange().receive(message);
+    if (restored != null) {
+      check(peer, restored);
+      complete(peer, restored);
+    }
+  }
+
+  private void complete(PeerConnection peer, BlockMessage blockMessage) throws P2pException {
+    BlockId blockId = blockMessage.getBlockId();
     if (peer.getSyncBlockRequested().containsKey(blockId)) {
       peer.getSyncBlockRequested().remove(blockId);
       peer.getSyncBlockInProcess().add(blockId);
@@ -122,7 +163,7 @@ public class BlockMsgHandler implements TronMsgHandler {
               peer.getInetSocketAddress(),
               time == null ? 0 : now - time,
               now - blockMessage.getBlockCapsule().getTimeStamp(),
-              ((BlockMessage) msg).getBlockCapsule().getTransactions().size(),
+              blockMessage.getBlockCapsule().getTransactions().size(),
               System.currentTimeMillis() - now,
               Hex.toHexString(blockMessage.getBlockCapsule().getWitnessAddress().toByteArray()));
     }
@@ -165,10 +206,16 @@ public class BlockMsgHandler implements TronMsgHandler {
       return;
     }
 
-    broadcast(new BlockMessage(block));
+    boolean relayAfterApply = tronNetDelegate.shouldRelayAfterApply(block);
+    if (!relayAfterApply) {
+      broadcast(new BlockMessage(block));
+    }
 
     try {
       tronNetDelegate.processBlock(block, false);
+      if (relayAfterApply && tronNetDelegate.containBlockInMainChain(blockId)) {
+        broadcast(new BlockMessage(block));
+      }
       peer.setBlockRcvTime(System.currentTimeMillis());
       witnessProductBlockService.validWitnessProductTwoBlock(block);
 

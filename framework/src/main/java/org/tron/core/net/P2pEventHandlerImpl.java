@@ -29,6 +29,7 @@ import org.tron.core.net.messagehandler.FetchInvDataMsgHandler;
 import org.tron.core.net.messagehandler.InventoryMsgHandler;
 import org.tron.core.net.messagehandler.PbftDataSyncHandler;
 import org.tron.core.net.messagehandler.PbftMsgHandler;
+import org.tron.core.net.messagehandler.PqProofMsgHandler;
 import org.tron.core.net.messagehandler.SyncBlockChainMsgHandler;
 import org.tron.core.net.messagehandler.TransactionsMsgHandler;
 import org.tron.core.net.peer.PeerConnection;
@@ -81,6 +82,9 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
 
   @Autowired
   private PbftMsgHandler pbftMsgHandler;
+
+  @Autowired
+  private PqProofMsgHandler pqProofMsgHandler;
 
   @Autowired
   private EffectiveCheckService effectiveCheckService;
@@ -157,6 +161,13 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
       msg = TronMessageFactory.create(data);
       type = msg.getType();
 
+      if (type == MessageTypes.PQ_PROOF || (msg instanceof InventoryMessage
+          && ((InventoryMessage) msg).getInventoryType() == InventoryType.PQ_PROOF)) {
+        peer.getPeerStatistics().messageStatistics.addTcpInMessage(msg);
+        pqProofMsgHandler.processMessage(peer, msg);
+        return;
+      }
+
       if (INVENTORY.equals(type) && !checkInvRateLimit(peer, (InventoryMessage) msg)) {
         return;
       }
@@ -190,6 +201,7 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
           fetchInvDataMsgHandler.processMessage(peer, msg);
           break;
         case BLOCK:
+        case PQ_WITNESS:
           blockMsgHandler.processMessage(peer, msg);
           break;
         case TRXS:
@@ -252,6 +264,7 @@ public class P2pEventHandlerImpl extends P2pEventHandler {
       case SYNC_BLOCK_CHAIN:
       case BLOCK_CHAIN_INVENTORY:
       case BLOCK:
+      case PQ_WITNESS:
         flag = true;
         break;
       case FETCH_INV_DATA:

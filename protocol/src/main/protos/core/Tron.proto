@@ -239,9 +239,16 @@ message Account {
   int64 acquired_delegated_frozenV2_balance_for_bandwidth = 37;
 }
 
+message PqWitnessKey {
+  bytes public_key = 1;
+  int64 version = 2;
+  int64 activation_slot = 3;
+}
+
 message Key {
   bytes address = 1;
   int64 weight = 2;
+  bytes lean_sphincs_public_key = 3;
 }
 
 message DelegatedResource {
@@ -271,6 +278,9 @@ message Permission {
   int32 parent_id = 5;
   bytes operations = 6; //1 bit 1 contract
   repeated Key keys = 7;
+  // Witness only. Managed by XMSS registration, never assigned by a permission edit.
+  PqWitnessKey xmss_key = 8;
+  PqWitnessKey next_xmss_key = 9;
 }
 
 // Witness
@@ -442,12 +452,15 @@ message Transaction {
     bytes scripts = 12;
     int64 timestamp = 14;
     int64 fee_limit = 18;
+    // Full leanSPHINCS public keys in strictly increasing unsigned byte order.
+    repeated bytes pq_signers = 19;
   }
 
   raw raw_data = 1;
   // only support size = 1,  repeated list here for muti-sig extension
   repeated bytes signature = 2;
   repeated Result ret = 5;
+  repeated bytes pq_signatures = 6;
 }
 
 message TransactionInfo {
@@ -514,12 +527,14 @@ message BlockHeader {
   }
   raw raw_data = 1;
   bytes witness_signature = 2;
+  bytes pq_witness_signature = 3;
 }
 
 // block
 message Block {
   repeated Transaction transactions = 1;
   BlockHeader block_header = 2;
+  bytes pq_proof = 3;
 }
 
 message ChainInventory {
@@ -551,6 +566,8 @@ message Inventory {
   enum InventoryType {
     TRX = 0;
     BLOCK = 1;
+    // One committed block ID per announcement or request.
+    PQ_PROOF = 2;
   }
   InventoryType type = 1;
   repeated bytes ids = 2;
@@ -627,6 +644,25 @@ message HelloMessage {
   int32 nodeType = 9;
   int64 lowestBlockNum = 10;
   bytes codeVersion = 11;
+  // This peer understands PQ_PROOF inventory, fetch and response messages.
+  bool supports_pq_proof = 12;
+  bool supports_pq_witness = 13;
+  // Hint to limit outstanding sync downloads before reaching the activation block.
+  bool pq_active = 14;
+}
+
+// Little-endian bitmap of signer positions in transaction order.
+// An empty signatures field requests the positions. Replies carry fixed-width signatures.
+message PqWitness {
+  bytes block_id = 1;
+  bytes positions = 2;
+  bytes signatures = 3;
+}
+
+message PqProof {
+  // The receiver reconstructs all public claims from its own committed block.
+  bytes block_id = 1;
+  bytes proof = 2;
 }
 
 message InternalTransaction {

@@ -1044,6 +1044,14 @@ public class ProposalUtil {
         }
         break;
       }
+      case ALLOW_POST_QUANTUM: {
+        if (!forkController.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)
+            || dynamicPropertiesStore.getAllowMultiSign() != 1
+            || value != 1 || dynamicPropertiesStore.allowPostQuantum()) {
+          throw new ContractValidateException("Invalid post-quantum activation");
+        }
+        break;
+      }
       default:
         break;
     }
@@ -1138,7 +1146,8 @@ public class ProposalUtil {
     CLOSE_EXCHANGE(101), // 0, 1, 2
     ALLOW_OPTIMIZE_TVM_STORAGE_KEY(102), // 0, 1
     ALLOW_TVM_VOTE_POWER_OPTIMIZATION(103), // 0, 1
-    ALLOW_TVM_RESOURCE_OPTIMIZATION(104); // 0, 1
+    ALLOW_TVM_RESOURCE_OPTIMIZATION(104), // 0, 1
+    ALLOW_POST_QUANTUM(105); // One-way activation: 0 off, 1 enabled
     private long code;
 
     ProposalType(long code) {

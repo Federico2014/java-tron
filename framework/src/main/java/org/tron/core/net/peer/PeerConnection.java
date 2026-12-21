@@ -2,6 +2,7 @@ package org.tron.core.net.peer;
 
 import static org.tron.core.net.message.MessageTypes.FETCH_INV_DATA;
 import static org.tron.core.net.message.MessageTypes.P2P_DISCONNECT;
+import static org.tron.core.net.message.MessageTypes.PQ_PROOF;
 import static org.tron.core.net.message.MessageTypes.SYNC_BLOCK_CHAIN;
 
 import com.google.common.cache.Cache;
@@ -39,6 +40,7 @@ import org.tron.core.metrics.MetricsKey;
 import org.tron.core.metrics.MetricsUtil;
 import org.tron.core.net.P2pRateLimiter;
 import org.tron.core.net.TronNetDelegate;
+import org.tron.core.net.message.adv.BlockMessage;
 import org.tron.core.net.message.adv.InventoryMessage;
 import org.tron.core.net.message.adv.TransactionsMessage;
 import org.tron.core.net.message.base.DisconnectMessage;
@@ -64,6 +66,9 @@ public class PeerConnection {
 
   @Getter
   private PeerStatistics peerStatistics = new PeerStatistics();
+
+  @Getter
+  private final PqBlockExchange pqExchange = new PqBlockExchange();
 
   @Getter
   private NodeStatistics nodeStatistics;
@@ -205,6 +210,7 @@ public class PeerConnection {
         Args.getInstance().getRateLimiterFetchInvData());
     p2pRateLimiter.register(P2P_DISCONNECT.asByte(),
         Args.getInstance().getRateLimiterDisconnect());
+    p2pRateLimiter.register(PQ_PROOF.asByte(), 16);
   }
 
   /**
@@ -274,7 +280,26 @@ public class PeerConnection {
     return syncBlockRequested.isEmpty() && syncChainRequested == null;
   }
 
+  public boolean supportsPqWitness() {
+    return helloMessageReceive != null
+        && helloMessageReceive.getHelloMessage().getSupportsPqWitness();
+  }
+
+  public boolean isPqSyncPeer() {
+    return supportsPqWitness() && helloMessageReceive.getHelloMessage().getPqActive();
+  }
+
   public void sendMessage(Message message) {
+    if (message instanceof BlockMessage) {
+      BlockMessage block = (BlockMessage) message;
+      if (supportsPqWitness()) {
+        message = pqExchange.offer(block);
+      } else if (block.getBlockCapsule().getInstance().getSerializedSize()
+          > BlockMessage.MAX_BLOCK_SIZE) {
+        disconnect(Protocol.ReasonCode.INCOMPATIBLE_PROTOCOL);
+        return;
+      }
+    }
     if (needToLog(message)) {
       logger.info("Send peer {} message {}", channel.getInetSocketAddress(), message);
     }
@@ -299,6 +324,7 @@ public class PeerConnection {
   }
 
   public void onDisconnect() {
+    pqExchange.clear();
     syncService.onDisconnect(this);
     advService.onDisconnect(this);
     advInvReceive.invalidateAll();

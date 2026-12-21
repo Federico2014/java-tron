@@ -6,6 +6,7 @@ import com.google.common.collect.ImmutableMap;
 import com.google.common.collect.ImmutableSet;
 import java.io.IOException;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
@@ -209,7 +210,7 @@ public class SnapshotImplCollectTest {
   private void refreshSolidifiedLayers(int flushCount) {
     SnapshotManager manager = new SnapshotManager("");
     ReflectUtils.setFieldValue(manager, "flushCount", flushCount);
-    ReflectUtils.invokeMethod(manager, "refreshOne", new Class[] {Chainbase.class}, chainbase);
+    manager.refreshOne(chainbase, Collections.emptyMap());
   }
 
   private SnapshotImpl advance() {

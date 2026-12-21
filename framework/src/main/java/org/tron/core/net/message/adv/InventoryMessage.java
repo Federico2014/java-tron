@@ -52,6 +52,9 @@ public class InventoryMessage extends TronMessage {
   }
 
   public MessageTypes getInvMessageType() {
+    if (getInventoryType() == InventoryType.PQ_PROOF) {
+      return MessageTypes.PQ_PROOF;
+    }
     return getInventoryType().equals(InventoryType.BLOCK) ? MessageTypes.BLOCK : MessageTypes.TRX;
 
   }

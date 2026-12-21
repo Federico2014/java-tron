@@ -2,6 +2,8 @@ package org.tron.core.actuator.utils;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.google.protobuf.ByteString;
 import java.util.ArrayList;
@@ -1040,15 +1042,34 @@ public class ProposalUtilTest extends BaseTest {
   }
 
   @Test
+  public void postQuantumActivationRequiresForkAndOnlyAllowsOffToOn() throws Exception {
+    DynamicPropertiesStore properties = mock(DynamicPropertiesStore.class);
+    ForkController forks = mock(ForkController.class);
+    when(properties.getAllowMultiSign()).thenReturn(1L);
+    long proposal = ProposalType.ALLOW_POST_QUANTUM.getCode();
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(properties, forks, proposal, 1));
+    when(forks.pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)).thenReturn(true);
+    ProposalUtil.validator(properties, forks, proposal, 1);
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(properties, forks, proposal, 0));
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(properties, forks, proposal, 5));
+    when(properties.allowPostQuantum()).thenReturn(true);
+    assertThrows(ContractValidateException.class,
+        () -> ProposalUtil.validator(properties, forks, proposal, 1));
+  }
+
+  @Test
   public void blockVersionCheck() {
-    // Block version 40 advertises VERSION_4_8_3: the CLOSE_EXCHANGE
-    // fork is live-ready. Activation still requires the 80% witness fork voting of
-    // VERSION_4_8_3, and closing exchanges additionally requires a committee proposal, so
-    // the version bump alone does not change consensus behaviour.
-    Assert.assertEquals(40, Parameter.ChainConstant.BLOCK_VERSION);
+    Assert.assertEquals(41, Parameter.ChainConstant.BLOCK_VERSION);
     Assert.assertEquals(39, ForkBlockVersionEnum.VERSION_4_8_2_4.getValue());
+    Assert.assertEquals(40, ForkBlockVersionEnum.VERSION_4_8_3.getValue());
+    Assert.assertNull(ForkBlockVersionEnum.getForkBlockVersionEnum(42));
+    Assert.assertNull(ForkBlockVersionEnum.getForkBlockVersionEnum(43));
+    Assert.assertNull(ForkBlockVersionEnum.getForkBlockVersionEnum(44));
     Assert.assertEquals(Parameter.ChainConstant.BLOCK_VERSION,
-        ForkBlockVersionEnum.VERSION_4_8_3.getValue());
+        ForkBlockVersionEnum.VERSION_POST_QUANTUM.getValue());
     // The previous hard fork stays strictly below the advertised block version.
     Assert.assertTrue("VERSION_4_8_2_4 must be below BLOCK_VERSION",
         ForkBlockVersionEnum.VERSION_4_8_2_4.getValue() < Parameter.ChainConstant.BLOCK_VERSION);

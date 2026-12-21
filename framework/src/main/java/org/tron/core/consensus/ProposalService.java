@@ -2,6 +2,7 @@ package org.tron.core.consensus;
 
 import java.util.Map;
 import lombok.extern.slf4j.Slf4j;
+import org.tron.core.capsule.PostQuantumWitness;
 import org.tron.core.capsule.ProposalCapsule;
 import org.tron.core.config.Parameter.ForkBlockVersionEnum;
 import org.tron.core.db.HistoryBlockHashUtil;
@@ -446,6 +447,24 @@ public class ProposalService extends ProposalUtil {
       }
     }
     return find;
+  }
+
+  static boolean activatePostQuantum(Manager manager, ProposalCapsule proposal,
+      long nextSlotTime, int previousWitnessCount) {
+    Map<Long, Long> parameters = proposal.getParameters();
+    DynamicPropertiesStore properties = manager.getDynamicPropertiesStore();
+    if (parameters.size() != 1
+        || !Long.valueOf(1).equals(parameters.get(ProposalType.ALLOW_POST_QUANTUM.getCode()))
+        || !manager.getChainBaseManager().getForkController()
+            .pass(ForkBlockVersionEnum.VERSION_POST_QUANTUM)
+        || properties.getAllowMultiSign() != 1 || properties.allowPostQuantum()
+        || manager.getWitnessScheduleStore().getActiveWitnesses().size() < previousWitnessCount
+        || !PostQuantumWitness.allActiveWitnessesReady(manager.getChainBaseManager(),
+            nextSlotTime)) {
+      return false;
+    }
+    properties.enablePostQuantum();
+    return true;
   }
 
 }

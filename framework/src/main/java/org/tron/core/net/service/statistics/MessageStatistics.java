@@ -153,6 +153,9 @@ public class MessageStatistics {
                               MessageCount outBlock,
                               MessageCount outBlockEle,
                               boolean flag, int size) {
+    if (messageType == MessageTypes.PQ_PROOF) {
+      return;
+    }
     if (flag) {
       if (messageType == MessageTypes.TRX) {
         inTrx.add();

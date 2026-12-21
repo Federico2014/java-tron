@@ -99,9 +99,9 @@ public class InventoryMsgHandlerTest {
     InventoryMsgHandler handler = new InventoryMsgHandler();
     Args.setParam(new String[] {}, TestConstants.TEST_CONF);
 
-    // craft an Inventory whose enum type holds an undefined value (2)
+    // craft an Inventory whose enum type holds an undefined value (99)
     Inventory inv = Inventory.newBuilder()
-        .setTypeValue(2)
+        .setTypeValue(99)
         .addIds(ByteString.copyFrom(new byte[32]))
         .build();
     InventoryMessage msg = new InventoryMessage(inv.toByteArray());

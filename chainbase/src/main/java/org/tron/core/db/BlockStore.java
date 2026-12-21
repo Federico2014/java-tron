@@ -26,6 +26,7 @@ import org.springframework.stereotype.Component;
 import org.tron.common.utils.Sha256Hash;
 import org.tron.core.capsule.BlockCapsule;
 import org.tron.core.capsule.BlockCapsule.BlockId;
+import org.tron.core.db2.core.Chainbase;
 import org.tron.core.exception.BadItemException;
 
 @Slf4j(topic = "DB")
@@ -35,6 +36,10 @@ public class BlockStore extends TronStoreWithRevoking<BlockCapsule> {
   @Autowired
   private BlockStore(@Value("block") String dbName) {
     super(dbName);
+  }
+
+  public void setArchiveSelector(Chainbase.FlushReplacements selector) {
+    ((Chainbase) revokingDB).setFlushReplacements(selector);
   }
 
   public List<BlockCapsule> getLimitNumber(long startNumber, long limit) {
